@@ -98,7 +98,8 @@
   const pos = p => { if (p.ref && p.ref[0]!=='h'){ const d=node(p.ref); if (d) return {x:d.x, y:d.y}; } return {x:p.x, y:p.y}; };
   const hasDrop = n => NET.cables.some(c=>c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n);
   const ttSet = n => { const v = hrec(n).tt; return v ? (LEGACY[v]||v) : ''; };
-  const ttOf = n => ttSet(n) || (hasDrop(n) ? 'acik' : 'kapali');   // kablo bağlanan ev "bağlandı"; ödeme/katılım bilgisi kullanılmaz
+  const linked = n => hasDrop(n) || socketsOf(n).length > 0;   // BUSK soketine yazılan ya da kablosu çizilen ev bağlıdır
+  const ttOf = n => ttSet(n) || (linked(n) ? 'acik' : 'kapali');   // ödeme/katılım bilgisi kullanılmaz
   const V = p => view==='photo' ? warp().fwd(p) : p;               // şema → ekran
   const U = q => view==='photo' ? warp().inv(q) : q;               // ekran → şema
   const segLen = pts => { let s=0; for (let i=1;i<pts.length;i++){ const a=pos(pts[i-1]), b=pos(pts[i]); s+=Math.hypot(b.x-a.x,b.y-a.y); } return s/(NET.scale||8); };
@@ -312,7 +313,7 @@
       const n = sel.n, hi = houseInfo(n), r = hrec(n), t = TT[ttOf(n)];
       box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>Kapı No ${n}${NET.split?.[n]?' <span class="tag">2 daire · A/B</span>':''}</h2>
         <p class="sub" style="margin-top:8px"><span class="pill" style="background:${t.c};color:${t.ink}">${t.l}</span></p>
-        ${editing?`<div class="field"><span>Durum</span><select id="fTT"><option value="" ${!ttSet(n)?'selected':''}>Otomatik (kabloya göre) — şu an: ${TT[hasDrop(n)?'acik':'kapali'].s}</option>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${ttSet(n)===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
+        ${editing?`<div class="field"><span>Durum</span><select id="fTT"><option value="" ${!ttSet(n)?'selected':''}>Otomatik (soket/kabloya göre) — şu an: ${TT[linked(n)?'acik':'kapali'].s}</option>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${ttSet(n)===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
         <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'—'}</dd><dt>Soket</dt><dd>${hi.sockets.length?hi.sockets.map(x=>`<span class="tag teal">${NET.split?.[n]?x.u+' → ':''}${x.k}. soket</span>`).join(''):hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&hi.missing>0?` <button class="kbtn sm" data-act="autoSock">Boş sokete ata</button>`:''}</dd>
         <dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m`:'—'}</dd><dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd>
         ${!editing&&r.note?`<dt>Not</dt><dd>${esc(r.note)}</dd>`:''}</dl>
