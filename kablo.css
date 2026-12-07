@@ -115,6 +115,7 @@ a{color:inherit}
 .busk:hover{border-color:#b9d8d3}
 .busk.on{border-color:var(--k-teal);box-shadow:0 0 0 3px #0f766e22,var(--k-shadow)}
 .busk-h{display:flex;align-items:center;gap:10px}
+.core{display:inline-block;border-radius:50%;vertical-align:-1px;box-shadow:0 0 0 1.5px #fff,0 0 0 2.5px #0000001f}
 .busk-h .bx{width:40px;height:34px;border-radius:9px;background:var(--k-teal);color:#fff;display:grid;place-items:center;font-weight:800;font-size:14px;flex:none}
 .busk-h b{display:block;font-size:15px;letter-spacing:-.02em}
 .busk-h small{color:var(--k-sub);font-size:11.5px}
