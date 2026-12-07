@@ -78,6 +78,11 @@
   .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 12px;font-size:12.5px;font-weight:650;color:var(--ink)}
   .btn.primary-s{background:var(--blue);border-color:var(--blue);color:#fff}
   .btn.danger{color:var(--danger);border-color:var(--danger-line)}
+  .sockets{display:grid;gap:6px}
+  .sock{display:grid;grid-template-columns:30px 118px 1fr;gap:6px;align-items:center}
+  .sock .sn{width:30px;height:30px;border-radius:8px;border:2px solid #0f766e;color:#0f766e;font-weight:800;display:grid;place-items:center;font-size:13px}
+  .sock.used .sn{background:#0f766e;color:#fff}
+  .sock select,.sock input{border:1px solid var(--line);border-radius:9px;background:var(--field);padding:7px 8px;font-size:12.5px;min-width:0;width:100%;color:var(--ink)}
   .close-x{float:right;border:0;background:none;font-size:20px;line-height:1;color:var(--faint)}
 
   table.conn{width:100%;border-collapse:collapse;font-size:12px}
@@ -140,8 +145,9 @@
       <button class="tbtn" data-color="part" type="button">Katılım</button>
     </div>
     <div class="tgroup" id="editTools" hidden>
-      <button class="tbtn on" data-mode="select" type="button" title="Seç, taşı (V)">✋ Seç / Taşı</button>
-      <button class="tbtn" data-mode="draw" type="button" title="Kablo çiz (K)">✏️ Kablo çiz</button>
+      <button class="tbtn on" data-mode="connect" type="button" title="Evi BUSK'a sürükleyerek kablo çek">🔗 Sürükle-bağla</button>
+      <button class="tbtn" data-mode="draw" type="button" title="Tıklaya tıklaya, çatı atlamalı kablo çiz (K)">✏️ Noktalı çiz</button>
+      <button class="tbtn" data-mode="move" type="button" title="Direk, BUSK ve kablo noktalarını taşı (V)">✋ Taşı</button>
       <button class="tbtn" data-mode="pole" type="button">＋ Direk</button>
       <button class="tbtn" data-mode="busk" type="button">＋ BUSK</button>
       <button class="tbtn" data-mode="splice" type="button">＋ Ek noktası</button>
@@ -185,7 +191,7 @@
       <section class="card">
         <h2>Bağlantı listesi</h2>
         <p class="sub">Satıra dokununca ev planda seçilir.</p>
-        <table class="conn"><thead><tr><th>KAPI</th><th>TT DURUMU</th><th>BUSK</th><th>ÇATI ATLAMA</th><th>KABLO</th></tr></thead><tbody id="connBody"></tbody></table>
+        <table class="conn"><thead><tr><th>KAPI</th><th>TT DURUMU</th><th>BUSK / SOKET</th><th>ÇATI ATLAMA</th><th>KABLO</th></tr></thead><tbody id="connBody"></tbody></table>
       </section>
     </aside>
   </div>
@@ -201,6 +207,6 @@
 </div>
 <div id="toast" hidden></div>
 
-<script src="kablo.js?v=1"></script>
+<script src="kablo.js?v=2"></script>
 </body>
 </html>

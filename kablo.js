@@ -14,7 +14,7 @@
   // ---- plan geometrisi (app.js ile aynı) ----
   const BUILDINGS = [{x:545,y:24,w:165,h:96,r:-1.5},{x:110,y:24,w:165,h:96,r:0},{x:327,y:167,w:165,h:96,r:0},{x:545,y:310,w:165,h:96,r:1.5},{x:110,y:310,w:165,h:96,r:-1.5},{x:327,y:453,w:165,h:96,r:-1.5},{x:545,y:596,w:165,h:96,r:0},{x:110,y:596,w:165,h:96,r:1.5},{x:327,y:739,w:165,h:96,r:1.5},{x:545,y:882,w:165,h:96,r:-1.5},{x:110,y:882,w:165,h:96,r:0},{x:327,y:1025,w:165,h:96,r:0},{x:545,y:1168,w:165,h:96,r:1.5},{x:110,y:1168,w:165,h:96,r:-1.5}]
     .sort((a,b)=> a.x-b.x || (a.x===327 ? a.y-b.y : b.y-a.y));
-  const FULL = {x:70, y:0, w:830, h:1380};
+  const FULL = {x:80, y:0, w:930, h:1385};
   const toWorld = (b,lx,ly) => { const a=b.r*Math.PI/180, cx=b.w/2, cy=b.h/2, dx=lx-cx, dy=ly-cy; return {x:b.x+cx+dx*Math.cos(a)-dy*Math.sin(a), y:b.y+cy+dx*Math.sin(a)+dy*Math.cos(a)}; };
   function houseAt(x,y){
     for (let t=0;t<BUILDINGS.length;t++){ const b=BUILDINGS[t], a=-b.r*Math.PI/180, cx=b.x+b.w/2, cy=b.y+b.h/2, dx=x-cx, dy=y-cy;
@@ -32,18 +32,18 @@
   const NODE_NAME = {busk:'BUSK', pole:'Direk', splice:'Ek noktası', entry:'Site girişi'};
 
   const DEFAULT_NET = () => ({v:1, scale:8, nodes:[
-    {id:'B1', type:'busk', x:742, y:72,   label:'BUSK-1'},
-    {id:'B2', type:'busk', x:742, y:358,  label:'BUSK-2'},
-    {id:'B3', type:'busk', x:742, y:644,  label:'BUSK-3'},
-    {id:'B4', type:'busk', x:742, y:1208, label:'BUSK-4'},
-    {id:'D5', type:'pole', x:742, y:930,  label:'Direk (22 önü)'},
-    {id:'D6', type:'pole', x:668, y:1302, label:'Direk (20 altı)'},
-    {id:'G',  type:'entry',x:812, y:1350, label:'Site girişi (TT)'}
+    {id:'B1', type:'busk', x:800, y:72,   label:'BUSK-1', ports:{}},
+    {id:'B2', type:'busk', x:800, y:358,  label:'BUSK-2', ports:{}},
+    {id:'B3', type:'busk', x:800, y:644,  label:'BUSK-3', ports:{}},
+    {id:'B4', type:'busk', x:800, y:1200, label:'BUSK-4', ports:{}},
+    {id:'D5', type:'pole', x:800, y:930,  label:'Direk (22 önü)'},
+    {id:'D6', type:'pole', x:668, y:1308, label:'Direk (20 altı)'},
+    {id:'G',  type:'entry',x:880, y:1352, label:'Site girişi (TT)'}
   ], cables:[], houses:{}});
 
   // ---- durum ----
   let DATA = null, NET = DEFAULT_NET(), TOKEN = null, editing = false, dirty = false;
-  let mode = 'select', ctype = 'drop', colorMode = 'tt', sel = null, draft = null, hover = null;
+  let mode = 'connect', ctype = 'drop', colorMode = 'tt', sel = null, draft = null, hover = null, hoverT = null;
   let vb = {...FULL};
   const hist = [], future = [];
   const svg = $('plan');
@@ -72,10 +72,22 @@
     const busk = buskFrom(other) || (other && node(other)?.type==='busk' ? node(other) : null);
     return {house, other, busk, jumps, len:segLen(c.pts)};
   }
+  const SOCKETS = 8;
+  const portsOf = d => (d && d.ports) || {};
+  const usedSockets = d => Object.values(portsOf(d)).filter(p=>p && (p.house || p.note)).length;
+  function socketOf(n){ for (const d of NET.nodes){ if (d.type!=='busk') continue; for (const [k,p] of Object.entries(portsOf(d))) if (p && +p.house===n) return {busk:d, k:+k}; } return null; }
+  function autoSocket(d, n){
+    if (!d || d.type!=='busk' || !n) return 0; d.ports ||= {};
+    const ex = Object.entries(d.ports).find(([k,p])=>p && +p.house===n); if (ex) return +ex[0];
+    if (socketOf(n)) return 0;
+    for (let k=1;k<=SOCKETS;k++) if (!d.ports[k] || !(d.ports[k].house || d.ports[k].note)){ d.ports[k] = {house:n}; return k; }
+    return 0;
+  }
   function houseInfo(n){
     const cs = NET.cables.filter(c=>c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n).map(c=>({c, ...cableInfo(c)}));
-    const jumps = [...new Set(cs.flatMap(x=>x.jumps))], busk = cs.map(x=>x.busk).find(Boolean) || null;
-    return {cables:cs, jumps, busk, len:cs.reduce((s,x)=>s+x.len,0)};
+    const sk = socketOf(n);
+    const jumps = [...new Set(cs.flatMap(x=>x.jumps))], busk = cs.map(x=>x.busk).find(Boolean) || sk?.busk || null;
+    return {cables:cs, jumps, busk, socket: sk && (!busk || sk.busk.id===busk.id) ? sk.k : 0, len:cs.reduce((s,x)=>s+x.len,0)};
   }
 
   // ---- çizim ----
@@ -84,11 +96,11 @@
   function planSVG(forExport){
     const selH = sel?.kind==='house' ? sel.n : 0, selC = sel?.kind==='cable' ? sel.id : null, selN = sel?.kind==='node' ? sel.id : null;
     const F = 'font-family="Geist,Arial,Helvetica,sans-serif"';
-    let o = `<rect x="${FULL.x-200}" y="${FULL.y-200}" width="${FULL.w+400}" height="${FULL.h+400}" fill="#fbfaf6"/>`;
+    let o = `<rect x="-3000" y="-3000" width="8000" height="8000" fill="#fbfaf6"/>`;
     // yol ve giriş
-    o += `<path d="M 300 0 L 300 1330 M 520 0 L 520 1330 M 90 1330 L 860 1330" stroke="#ebe7de" stroke-width="26" fill="none" stroke-linecap="round"/>`;
-    o += `<path d="M 724 1330 L 860 1330" stroke="#e2dccf" stroke-width="30" fill="none"/>`;
-    o += `<text x="845" y="1372" text-anchor="end" font-size="13" font-weight="700" fill="#9a8f7a" ${F}>SİTE GİRİŞİ ➜</text>`;
+    o += `<path d="M 300 0 L 300 1330 M 520 0 L 520 1330 M 90 1330 L 940 1330" stroke="#ebe7de" stroke-width="26" fill="none" stroke-linecap="round"/>`;
+    o += `<path d="M 724 1330 L 940 1330" stroke="#e2dccf" stroke-width="30" fill="none"/><path d="M 760 0 L 760 1330" stroke="#f1eee7" stroke-width="18" fill="none"/>`;
+    o += `<text x="955" y="1374" text-anchor="end" font-size="13" font-weight="700" fill="#9a8f7a" ${F}>SİTE GİRİŞİ ➜</text>`;
     // binalar
     BUILDINGS.forEach((b,t)=>{
       const L=t*2+1, R=t*2+2, f=roofPath(b), [fl,il]=houseFill(L), [fr,ir]=houseFill(R);
@@ -101,6 +113,7 @@
         <g clip-path="url(#rf${t}${forExport?'e':''})">${half(L,fl,`0,0 ${b.w/2},0 ${b.w/2},${b.h} 0,${b.h}`)}${half(R,fr,`${b.w/2},0 ${b.w},0 ${b.w},${b.h} ${b.w/2},${b.h}`)}</g>
         <path d="M ${b.w/2} 4 L ${b.w/2} ${b.h-3}" stroke="#fff" stroke-width="3" pointer-events="none"/>
         ${lab(L,il,b.w/4)}${lab(R,ir,b.w*.75)}
+        ${!forExport && (hoverT==='h'+L||hoverT==='h'+R) ? `<rect x="${hoverT==='h'+L?2:b.w/2+2}" y="2" width="${b.w/2-4}" height="${b.h-4}" fill="none" stroke="#2f9e62" stroke-width="4" stroke-dasharray="7 4" rx="4" pointer-events="none"/>` : ''}
         ${selH===L||selH===R ? `<rect x="${selH===L?2:b.w/2+2}" y="2" width="${b.w/2-4}" height="${b.h-4}" fill="none" stroke="#ff8a00" stroke-width="4" rx="4" pointer-events="none"/>` : ''}
         <text x="${b.w/2}" y="${b.h+19}" text-anchor="middle" font-size="11" font-weight="700" fill="#8b93a3" letter-spacing="1.5" ${F} pointer-events="none">${t+1}. BİNA</text>
       </g>`;
@@ -137,19 +150,21 @@
     }
     // düğümler
     NET.nodes.forEach(d=>{
-      const on = d.id===selN, attr = forExport ? '' : `data-node="${d.id}" style="cursor:${editing&&mode==='select'?'move':'pointer'}"`;
+      const on = d.id===selN, attr = forExport ? '' : `data-node="${d.id}" style="cursor:${editing&&mode==='move'?'move':editing&&mode==='connect'?'crosshair':'pointer'}"`;
       let s = '';
+      if (!forExport && hoverT===d.id) s += `<circle cx="${d.x}" cy="${d.y}" r="26" fill="none" stroke="#2f9e62" stroke-width="4" stroke-dasharray="6 4"/>`;
       if (on) s += `<circle cx="${d.x}" cy="${d.y}" r="22" fill="#ff8a00" opacity=".3"/>`;
       if (d.type==='busk'){
-        s += `<circle cx="${d.x}" cy="${d.y}" r="7" fill="#6b7280" stroke="#fff" stroke-width="2"/>`;
-        s += `<g ${attr}><rect x="${d.x-20}" y="${d.y-16}" width="40" height="32" rx="7" fill="#0f766e" stroke="#fff" stroke-width="2.5"/><text x="${d.x}" y="${d.y+6}" text-anchor="middle" font-size="16" font-weight="800" fill="#fff" ${F}>${esc(d.label.replace(/^BUSK-?/i,'B'))}</text></g>`;
-        s += `<text x="${d.x+25}" y="${d.y+5}" font-size="15" font-weight="700" fill="#0f766e" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<circle cx="${d.x}" cy="${d.y}" r="8" fill="#6b7280" stroke="#fff" stroke-width="2"/>`;
+        s += `<g ${attr}><rect x="${d.x-24}" y="${d.y-19}" width="48" height="38" rx="8" fill="#0f766e" stroke="#fff" stroke-width="3"/><text x="${d.x}" y="${d.y+7}" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" ${F}>${esc(d.label.replace(/^BUSK-?/i,'B'))}</text></g>`;
+        s += `<text x="${d.x+30}" y="${d.y-2}" font-size="20" font-weight="800" fill="#0f766e" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<g pointer-events="none">${Array.from({length:SOCKETS},(_,i)=>{ const u = portsOf(d)[i+1]; const used = u && (u.house||u.note); return `<rect x="${d.x+30+i*11}" y="${d.y+6}" width="8.5" height="11" rx="2" fill="${used?'#0f766e':'#fff'}" stroke="#0f766e" stroke-width="1.2"/>`; }).join('')}<text x="${d.x+30+SOCKETS*11+4}" y="${d.y+16}" font-size="13" font-weight="700" fill="#5b6b7f" ${F}>${usedSockets(d)}/${SOCKETS}</text></g>`;
       } else if (d.type==='pole'){
-        s += `<g ${attr}><circle cx="${d.x}" cy="${d.y}" r="9" fill="#6b7280" stroke="#fff" stroke-width="3"/><circle cx="${d.x}" cy="${d.y}" r="3" fill="#fff"/></g>`;
-        s += `<text x="${d.x+14}" y="${d.y+5}" font-size="13" font-weight="700" fill="#4b5563" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<g ${attr}><circle cx="${d.x}" cy="${d.y}" r="11" fill="#6b7280" stroke="#fff" stroke-width="3"/><circle cx="${d.x}" cy="${d.y}" r="3.5" fill="#fff"/></g>`;
+        s += `<text x="${d.x+17}" y="${d.y+6}" font-size="16" font-weight="700" fill="#4b5563" ${F} pointer-events="none">${esc(d.label)}</text>`;
       } else if (d.type==='entry'){
         s += `<g ${attr}><rect x="${d.x-13}" y="${d.y-13}" width="26" height="26" rx="4" transform="rotate(45 ${d.x} ${d.y})" fill="#7c3aed" stroke="#fff" stroke-width="2.5"/><text x="${d.x}" y="${d.y+4}" text-anchor="middle" font-size="10" font-weight="800" fill="#fff" ${F}>TT</text></g>`;
-        s += `<text x="${d.x-20}" y="${d.y-20}" text-anchor="end" font-size="14" font-weight="700" fill="#7c3aed" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<text x="${d.x-20}" y="${d.y-20}" text-anchor="end" font-size="16" font-weight="700" fill="#7c3aed" ${F} pointer-events="none">${esc(d.label)}</text>`;
       } else {
         s += `<g ${attr}><circle cx="${d.x}" cy="${d.y}" r="7" fill="#fff" stroke="#0f766e" stroke-width="3"/></g>`;
         s += `<text x="${d.x+11}" y="${d.y+4}" font-size="10.5" font-weight="700" fill="#0f766e" ${F} pointer-events="none">${esc(d.label)}</text>`;
@@ -161,7 +176,7 @@
   function render(){
     svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     svg.innerHTML = planSVG(false);
-    svg.className.baseVal = mode==='draw' ? 'draw' : (['pole','busk','splice'].includes(mode) ? 'place' : '');
+    svg.className.baseVal = (mode==='draw'||mode==='connect') && editing ? 'draw' : (['pole','busk','splice'].includes(mode) ? 'place' : '');
     renderPanel(); renderHint(); renderTools(); sizeCanvas();
   }
 
@@ -186,7 +201,7 @@
     $('connBody').innerHTML = Array.from({length:28},(_,i)=>i+1).map(n=>{
       const hi = houseInfo(n), t = TT[ttOf(n)], implied = !hrec(n).tt && ttOf(n)==='almadi';
       return `<tr data-row="${n}" class="${sel?.kind==='house'&&sel.n===n?'sel':''}"><td><b>${n}</b></td><td><span class="dot" style="background:${t.c}"></span>${t.s}${implied?' <span class="muted-s">(katılmadı)</span>':''}</td>
-        <td>${hi.busk?esc(hi.busk.label):'<span class="muted-s">—</span>'}${hrec(n).port?` <span class="muted-s">P${esc(hrec(n).port)}</span>`:''}</td>
+        <td>${hi.busk?esc(hi.busk.label):'<span class="muted-s">—</span>'}${hi.socket?` <span class="chip">S${hi.socket}</span>`:''}</td>
         <td>${hi.jumps.length?hi.jumps.map(j=>`<span class="chip jump">${j}</span>`).join(''):'<span class="muted-s">—</span>'}</td><td>${hi.len?`~${Math.round(hi.len)} m`:'<span class="muted-s">—</span>'}</td></tr>`;
     }).join('');
     const card = $('selCard');
@@ -196,11 +211,10 @@
       const n = sel.n, hi = houseInfo(n), r = hrec(n), pk = PART[partKey(n)];
       card.innerHTML = `<button class="close-x" data-close>×</button><h2>Kapı No ${n}</h2><p class="sub">${pk[0]}</p>
         <div class="field"><span>Türk Telekom durumu</span><select id="fTT" ${dis}>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${(r.tt||'')===k?'selected':''}>${v.l}</option>`).join('')}</select></div>
-        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'— (kablo çizilmedi)'}</dd><dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m · ${hi.cables.length} parça`:'—'}</dd>
+        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'— (kablo çizilmedi)'}</dd><dt>Soket</dt><dd>${hi.socket?`${hi.socket}. soket`:hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&!hi.socket&&hi.busk.type==='busk'?` <button class="btn" style="padding:4px 9px" data-act="autoSock">Boş sokete ata</button>`:''}</dd><dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m · ${hi.cables.length} parça`:'—'}</dd>
         <dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="chip jump">⤴ Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd></dl>
-        <div class="field"><span>BUSK port no</span><input id="fPort" value="${esc(r.port||'')}" placeholder="ör. 3" ${dis}></div>
         <div class="field"><span>Not (TT ekibi için)</span><textarea id="fNote" ${dis} placeholder="ör. Kablo mutfak penceresinden giriyor">${esc(r.note||'')}</textarea></div>
-        ${editing?`<div class="btnrow"><button class="btn primary-s" data-act="drawFrom">✏️ Bu evden kablo çiz</button></div>`:''}`;
+        ${editing?`<p class="sub" style="margin-top:12px">Kablo çekmek için planda bu evi basılı tut ve BUSK'a sürükleyip bırak.</p><div class="btnrow"><button class="btn" data-act="drawFrom">✏️ Noktalı çiz (çatı atlamalı)</button></div>`:''}`;
     } else if (sel.kind==='cable'){
       const c = NET.cables.find(x=>x.id===sel.id); if (!c){ sel=null; card.hidden=true; return; }
       const info = cableInfo(c), name = p => p.ref ? (p.ref[0]==='h' ? 'Kapı '+p.ref.slice(1) : esc(node(p.ref)?.label||p.ref)) : 'Serbest nokta';
@@ -217,8 +231,18 @@
       card.innerHTML = `<button class="close-x" data-close>×</button><h2>${esc(d.label)}</h2><p class="sub">${NODE_NAME[d.type]}${d.type==='busk'?' · direk üstünde':''}</p>
         <div class="field"><span>Adı</span><input id="fLabel" value="${esc(d.label)}" ${dis}></div>
         <dl class="kv"><dt>Bağlı kablo</dt><dd>${conn.length}</dd>${d.type==='busk'?`<dt>Bağlı evler</dt><dd>${houses.length?houses.map(n=>`<span class="chip">Kapı ${n}</span>`).join(''):'—'}</dd>`:''}</dl>
+        ${d.type==='busk'?socketHTML(d, houses):''}
         ${editing?`<div class="btnrow"><button class="btn primary-s" data-act="drawFromNode">✏️ Buradan kablo çiz</button><button class="btn danger" data-act="delNode">Sil</button></div>`:''}`;
     }
+  }
+  function socketHTML(d, houses){
+    const P = portsOf(d), dis = editing ? '' : 'disabled', taken = n => { const s = socketOf(n); return s && !(s.busk.id===d.id) ? s.busk.label : ''; };
+    const opts = cur => `<option value="">Boş</option>` + Array.from({length:28},(_,i)=>i+1).map(n=>{ const t = taken(n), inB = houses.includes(n);
+      return `<option value="${n}" ${+cur===n?'selected':''}>Kapı ${n}${inB?' ●':''}${t?` (${esc(t)})`:''}</option>`; }).join('');
+    return `<h3>SOKETLER · ${usedSockets(d)}/${SOCKETS} DOLU</h3>
+      <div class="sockets">${Array.from({length:SOCKETS},(_,i)=>{ const k=i+1, u=P[k]||{}, used = u.house||u.note;
+        return `<div class="sock ${used?'used':''}"><span class="sn">${k}</span><select data-sock="${k}" ${dis}>${opts(u.house)}</select><input data-socknote="${k}" value="${esc(u.note||'')}" placeholder="Adres / not" ${dis}></div>`; }).join('')}</div>
+      <p class="sub" style="margin-top:8px">● işaretli evler bu BUSK'a kabloyla bağlı. Ev bir BUSK'a sürüklenince ilk boş sokete kendiliğinden yazılır.</p>`;
   }
   function renderHint(){
     const h = $('hint'); let html = '';
@@ -226,7 +250,8 @@
       html = !draft ? `<span><b>${CABLE[ctype].l}</b> çiziyorsun. Başlangıç için bir eve, BUSK'a ya da direğe dokun.</span>`
         : `<span>Yol boyunca dokunarak nokta koy. Başka evin çatısına koyduğun nokta <b>çatı atlama</b> olur. BUSK ya da direğe dokununca kablo biter. Eve bitirmek için son noktayı eve koyup <b>Bitir</b>'e bas.</span><button class="ok" data-act="finish">✓ Bitir</button><button class="cancel" data-act="undoPt">Son noktayı sil</button><button class="cancel" data-act="cancel">Vazgeç</button>`;
     } else if (editing && ['pole','busk','splice'].includes(mode)) html = `<span>Yeni <b>${NODE_NAME[mode]}</b> koymak istediğin yere dokun.</span><button class="cancel" data-act="toSelect">Bitti</button>`;
-    else if (editing && mode==='select') html = `<span>Direk ve BUSK'ları sürükleyerek yerine taşıyabilirsin. Kabloyu seçince noktalarını düzeltebilirsin. Boş yeri sürüklersen plan kayar.</span>`;
+    else if (editing && mode==='connect') html = `<span><b>Sürükle-bağla:</b> Bir evi basılı tut, parmağını/fareyi BUSK'a ya da direğe kadar sürükleyip bırak, kablo çekilir. Çatı atlaması için kabloyu seç, üstüne çift tıkla, çıkan turuncu noktayı atlanan evin çatısına sürükle.</span>`;
+    else if (editing && mode==='move') html = `<span><b>Taşı:</b> Direk ve BUSK'ları sürükleyerek yerine koy. Kabloyu seçince turuncu noktalarını sürükleyerek yolunu düzelt.</span>`;
     h.hidden = !html; h.innerHTML = html;
   }
   function sizeCanvas(){
@@ -237,7 +262,7 @@
   window.addEventListener('resize', sizeCanvas);
   function renderTools(){
     ['editTools','typeTools','histTools'].forEach(id=>{ $(id).hidden = !editing; });
-    $('typeTools').hidden = !(editing && mode==='draw');
+    $('typeTools').hidden = !(editing && (mode==='draw'||mode==='connect'));
     document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on', b.dataset.mode===mode));
     document.querySelectorAll('[data-type]').forEach(b=>b.classList.toggle('on', b.dataset.type===ctype));
     document.querySelectorAll('[data-color]').forEach(b=>b.classList.toggle('on', b.dataset.color===colorMode));
@@ -278,7 +303,7 @@
     [0, pts.length-1].forEach(i=>{ const p=pts[i]; if (!p.ref){ const n=houseAt(p.x,p.y); if (n) p.ref='h'+n; } });
     const c = {id:uid('K'), type:draft.type, pts, note:''};
     draft = null; hover = null;
-    mut(()=>{ NET.cables.push(c); });
+    mut(()=>{ NET.cables.push(c); const i = cableInfo(c); if (i.house && i.other && node(i.other)?.type==='busk') autoSocket(node(i.other), i.house); });
     const info = cableInfo(c);
     toast(info.house ? `Kapı ${info.house} kablosu eklendi${info.jumps.length?` · çatı atlama: ${info.jumps.map(j=>'Kapı '+j).join(', ')}`:''}.` : 'Kablo eklendi.', true);
   }
@@ -286,34 +311,68 @@
   // ---- fare / dokunmatik ----
   const toSvg = e => { const pt = svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
   const ptrs = new Map(); let drag = null, pinch = null;
+  function targetAt(cx, cy){
+    const els = document.elementsFromPoint(cx, cy).filter(el=>svg.contains(el));
+    for (const el of els){ const nid = el.closest('[data-node]')?.dataset.node; if (nid) return nid; }
+    for (const el of els){ const hn = el.closest('[data-house]')?.dataset.house; if (hn) return 'h'+hn; }
+    return null;
+  }
+  const refPoint = (ref, at) => { if (ref[0]==='h'){ const c = at && houseAt(at.x,at.y)===+ref.slice(1) ? at : houseCenter(+ref.slice(1)); return {x:Math.round(c.x), y:Math.round(c.y), ref}; } const d = node(ref); return {x:d.x, y:d.y, ref}; };
   svg.addEventListener('pointerdown', e=>{
     svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
-    if (ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), vb:{...vb}}; drag = null; return; }
+    if (ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), vb:{...vb}}; drag = null; draft = mode==='draw' ? draft : null; hoverT = null; return; }
     const p = toSvg(e), t = e.target;
-    const nid = t.closest('[data-node]')?.dataset.node, hd = t.closest('[data-handle]')?.dataset.handle;
+    const nid = t.closest('[data-node]')?.dataset.node, hd = t.closest('[data-handle]')?.dataset.handle, hn = t.closest('[data-house]')?.dataset.house;
     drag = {sx:e.clientX, sy:e.clientY, moved:false, target:t, p0:p, vb0:{...vb}, kind:'pan'};
-    if (editing && mode==='select'){
-      if (hd){ const [cid,i]=hd.split(':'); drag.kind='handle'; drag.cid=cid; drag.i=+i; }
-      else if (nid){ drag.kind='node'; drag.nid=nid; }
-    }
+    if (!editing) return;
+    if (hd && (mode==='move'||mode==='connect')){ const [cid,i]=hd.split(':'); drag.kind='handle'; drag.cid=cid; drag.i=+i; }
+    else if (mode==='move' && nid){ drag.kind='node'; drag.nid=nid; }
+    else if (mode==='connect'){ const f = targetAt(e.clientX, e.clientY); if (f){ drag.kind='connect'; drag.from = f; } }
   });
   svg.addEventListener('pointermove', e=>{
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
     if (pinch && ptrs.size===2){ const [a,b]=[...ptrs.values()], d=Math.hypot(a.x-b.x,a.y-b.y); const k = pinch.d/d;
       const mid = toSvg({clientX:(a.x+b.x)/2, clientY:(a.y+b.y)/2}); zoomAt(mid, pinch.vb.w*k/vb.w); return; }
-    if (!drag){ if (draft){ hover = pointFor(toSvg(e), e.target); if (hover.ref) delete hover.ref; svg.innerHTML = planSVG(false); } return; }
+    if (!drag){ if (draft && mode==='draw'){ hover = pointFor(toSvg(e), e.target); if (hover.ref) delete hover.ref; svg.innerHTML = planSVG(false); } return; }
     if (!drag.moved && Math.hypot(e.clientX-drag.sx, e.clientY-drag.sy) < 6) return;
-    if (!drag.moved){ drag.moved = true; if (drag.kind!=='pan') { hist.push(JSON.stringify(NET)); future.length=0; } else svg.classList.add('panning'); }
+    if (!drag.moved){ drag.moved = true; if (drag.kind==='node'||drag.kind==='handle'){ hist.push(JSON.stringify(NET)); future.length=0; } else if (drag.kind==='pan') svg.classList.add('panning'); }
     const p = toSvg(e);
     if (drag.kind==='pan'){ const sc = svg.getScreenCTM().a; vb.x = drag.vb0.x - (e.clientX-drag.sx)/sc; vb.y = drag.vb0.y - (e.clientY-drag.sy)/sc; svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); return; }
+    if (drag.kind==='connect'){
+      const tg = targetAt(e.clientX, e.clientY);
+      hoverT = tg && tg!==drag.from ? tg : null;
+      draft = {type: ctype, pts:[refPoint(drag.from, drag.p0)]}; hover = hoverT ? refPoint(hoverT, p) : {x:p.x, y:p.y};
+      svg.innerHTML = planSVG(false); return;
+    }
     if (drag.kind==='node'){ const d=node(drag.nid); d.x=Math.round(p.x); d.y=Math.round(p.y); }
     if (drag.kind==='handle'){ const c=NET.cables.find(x=>x.id===drag.cid), pt=c.pts[drag.i]; pt.x=Math.round(p.x*10)/10; pt.y=Math.round(p.y*10)/10; if (pt.ref && pt.ref[0]==='h') delete pt.ref; }
     dirty = true; svg.innerHTML = planSVG(false);
   });
+  function connect(from, to, pa, pb){
+    const a = refPoint(from, pa), b = refPoint(to, pb), hasHouse = from[0]==='h' || to[0]==='h';
+    if (from[0]==='h' && to[0]==='h'){ toast('İki evi birbirine değil, bir eve BUSK ya da direk bağla. (Çatı atlaması için noktalı çiz.)'); return; }
+    const type = hasHouse ? (ctype==='omurga' ? 'drop' : ctype) : (ctype==='drop' ? 'omurga' : ctype);
+    const c = {id:uid('K'), type, pts:[a, b], note:''};
+    let msg = '';
+    mut(()=>{
+      NET.cables.push(c);
+      const n = hasHouse ? +(from[0]==='h' ? from : to).slice(1) : 0, other = node(from[0]==='h' ? to : from);
+      if (n && other?.type==='busk'){ const k = autoSocket(other, n); msg = k ? `Kapı ${n} → ${other.label}, ${k}. soket` : `Kapı ${n} → ${other.label}`; }
+      else msg = n ? `Kapı ${n} kablosu eklendi` : 'Kablo eklendi';
+      sel = {kind:'cable', id:c.id};
+    });
+    toast(msg + '.', true);
+  }
   const up = e=>{
     ptrs.delete(e.pointerId); if (ptrs.size<2) pinch = null;
     svg.classList.remove('panning');
     if (!drag) return; const d = drag; drag = null;
+    if (d.kind==='connect'){
+      const tg = d.moved ? targetAt(e.clientX, e.clientY) : null; draft = null; hover = null; hoverT = null;
+      if (!d.moved){ tap(d.p0, d.target); return; }
+      if (tg && tg!==d.from) connect(d.from, tg, d.p0, toSvg(e)); else { render(); toast("Kabloyu bir BUSK'ın, direğin ya da evin üstüne bırak."); }
+      return;
+    }
     if (d.moved){
       if (d.kind==='handle'){ const c=NET.cables.find(x=>x.id===d.cid), last=d.i===c.pts.length-1, pt=c.pts[d.i]; if ((d.i===0||last) && !pt.ref){ const n=houseAt(pt.x,pt.y); if (n) pt.ref='h'+n; } }
       if (d.kind!=='pan'){ store.set('yf_net_draft', JSON.stringify({at:Date.now(), net:NET})); render(); }
@@ -325,7 +384,7 @@
   svg.addEventListener('dblclick', e=>{
     if (!editing) return; const p = toSvg(e);
     if (mode==='draw' && draft){ finishDraft(); return; }
-    if (mode!=='select') return;
+    if (mode!=='move' && mode!=='connect') return;
     const hd = e.target.closest('[data-handle]')?.dataset.handle;
     if (hd){ const [cid,i]=hd.split(':'), c=NET.cables.find(x=>x.id===cid); if (+i>0 && +i<c.pts.length-1) mut(()=>{ c.pts.splice(+i,1); }); else toast('Kablonun başlangıç ve bitiş noktası silinemez; kabloyu silebilirsin.'); return; }
     const cid = e.target.closest('[data-cable]')?.dataset.cable;
@@ -369,7 +428,8 @@
       if (a==='finish') finishDraft();
       else if (a==='cancel'){ draft=null; hover=null; render(); }
       else if (a==='undoPt'){ if (draft){ draft.pts.pop(); if (!draft.pts.length) draft=null; render(); } }
-      else if (a==='toSelect'){ mode='select'; render(); }
+      else if (a==='toSelect'){ mode='connect'; render(); }
+      else if (a==='autoSock' && sel?.kind==='house'){ const n=sel.n, b=houseInfo(n).busk; mut(()=>{ const k=autoSocket(b,n); if(!k) toast(`${b.label} soketleri dolu.`); }); }
       else if (a==='drawFrom' && sel?.kind==='house'){ const c=houseCenter(sel.n); mode='draw'; ctype='drop'; draft={type:'drop', pts:[{x:Math.round(c.x), y:Math.round(c.y), ref:'h'+sel.n}]}; render(); }
       else if (a==='drawFromNode' && sel?.kind==='node'){ const d=node(sel.id); mode='draw'; draft={type:ctype, pts:[{x:d.x, y:d.y, ref:d.id}]}; render(); }
       else if (a==='delCable' && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables = NET.cables.filter(c=>c.id!==id); }); }
@@ -379,9 +439,17 @@
   });
   document.addEventListener('change', e=>{
     const id = e.target.id; if (!editing || !sel) return;
-    if (sel.kind==='house' && ['fTT','fPort','fNote'].includes(id)){ const n=sel.n, v=e.target.value.trim();
-      mut(()=>{ const r = {...hrec(n)}; r[{fTT:'tt',fPort:'port',fNote:'note'}[id]] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); }
+    if (sel.kind==='house' && ['fTT','fNote'].includes(id)){ const n=sel.n, v=e.target.value.trim();
+      mut(()=>{ const r = {...hrec(n)}; r[{fTT:'tt',fNote:'note'}[id]] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); }
     if (sel.kind==='cable'){ const c=NET.cables.find(x=>x.id===sel.id); if (id==='fType') mut(()=>{ c.type=e.target.value; }); if (id==='fCNote') mut(()=>{ c.note=e.target.value.trim(); }); }
+    const sk = e.target.dataset?.sock, skn = e.target.dataset?.socknote;
+    if (sel.kind==='node' && (sk || skn)){ const d=node(sel.id), k=sk||skn, v=e.target.value.trim();
+      if (sk && v){ const o = socketOf(+v); if (o && !(o.busk.id===d.id && o.k===+k) && !confirm(`Kapı ${v} şu an ${o.busk.label} ${o.k}. sokette. Buraya taşınsın mı?`)){ render(); return; } }
+      mut(()=>{ d.ports ||= {}; const cur = {...(d.ports[k]||{})};
+        if (sk){ if (v){ const o = socketOf(+v); if (o) { delete o.busk.ports[o.k].house; if (!o.busk.ports[o.k].note) delete o.busk.ports[o.k]; } cur.house = +v; } else delete cur.house; }
+        else { if (v) cur.note = v; else delete cur.note; }
+        if (cur.house || cur.note) d.ports[k] = cur; else delete d.ports[k]; });
+      return; }
     if (sel.kind==='node' && id==='fLabel'){ const d=node(sel.id), v=e.target.value.trim(); if (v) mut(()=>{ d.label=v; }); }
   });
   $('undo').onclick = undo; $('redo').onclick = redo;
@@ -390,10 +458,10 @@
     if (!editing) return;
     if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); }
-    else if (e.key==='Escape'){ draft=null; hover=null; if (mode!=='draw') sel=null; render(); }
+    else if (e.key==='Escape'){ draft=null; hover=null; if (mode!=='draw') sel=null; mode = mode==='draw' ? 'connect' : mode; render(); }
     else if (e.key==='Enter' && draft) finishDraft();
     else if ((e.key==='Delete'||e.key==='Backspace') && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables=NET.cables.filter(c=>c.id!==id); }); }
-    else if (e.key==='v') { mode='select'; draft=null; render(); }
+    else if (e.key==='v') { mode='move'; draft=null; render(); }
     else if (e.key==='k') { mode='draw'; render(); }
   });
   window.addEventListener('beforeunload', e=>{ if (dirty){ e.preventDefault(); e.returnValue=''; } });
@@ -450,11 +518,11 @@
     if (dr){ try { const j = JSON.parse(dr); const savedAt = NET.updated ? Date.parse(NET.updated) : 0;
       if (j.at > savedAt && JSON.stringify(j.net) !== JSON.stringify(NET) && confirm('Bu cihazda kaydedilmemiş bir kablo çizimi var. Geri yüklensin mi?')){ hist.push(JSON.stringify(NET)); NET = j.net; dirty = true; }
       else store.del('yf_net_draft'); } catch {} }
-    editing = true; mode = 'select'; render(); return true;
+    editing = true; mode = 'connect'; render(); return true;
   }
   $('editBtn').onclick = async () => {
     if (editing){ if (dirty && !confirm('Kaydedilmemiş değişiklikler var. Yine de düzenlemeyi kapatayım mı? (Bu cihazda taslak olarak saklanır.)')) return;
-      editing = false; draft = null; mode = 'select'; if (dirty){ dirty = false; applyData(DATA); } render(); return; }
+      editing = false; draft = null; mode = 'connect'; if (dirty){ dirty = false; applyData(DATA); } render(); return; }
     const t = store.get('yf_token'); if (t && await startEdit(t)) return;
     $('loginModal').hidden = false; $('tokenIn').focus();
   };
@@ -464,20 +532,20 @@
   // ---- çıktı ----
   $('printBtn').onclick = () => { const old = {...vb}; vb = {...FULL}; sel = null; render(); setTimeout(()=>{ window.print(); vb = old; render(); }, 60); };
   $('pngBtn').onclick = async () => {
-    const S = 1.6, W = FULL.w, H = FULL.h, TW = 640, HEAD = 120;
+    const S = 1.6, W = FULL.w, H = FULL.h, TW = 640, HEAD = 120, EXTRA = Math.max(0, Array.from({length:28},(_,i)=>i+1).filter(n=>hrec(n).note).length*20 + NET.nodes.filter(d=>d.type==='busk').length*66 - 200);
     const old = sel; sel = null;
     const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${FULL.x} ${FULL.y} ${W} ${H}">${planSVG(true)}</svg>`;
     sel = old;
     const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
     try { await img.decode(); } catch { toast('Resim oluşturulamadı.'); return; }
-    const cv = document.createElement('canvas'); cv.width = (W+TW)*S; cv.height = (H+HEAD)*S; const g = cv.getContext('2d'); g.scale(S,S);
-    g.fillStyle = '#fff'; g.fillRect(0,0,W+TW,H+HEAD);
+    const cv = document.createElement('canvas'); cv.width = (W+TW)*S; cv.height = (H+HEAD+EXTRA)*S; const g = cv.getContext('2d'); g.scale(S,S);
+    g.fillStyle = '#fff'; g.fillRect(0,0,W+TW,H+HEAD+EXTRA);
     g.fillStyle = '#172033'; g.font = '800 30px Arial'; g.fillText('Yener Sitesi — Fiber Kablo Planı', 28, 50);
     g.fillStyle = '#778399'; g.font = '15px Arial'; g.fillText(`Türk Telekom saha planı · ${new Date().toLocaleDateString('tr-TR')} · uzunluklar yaklaşıktır`, 28, 80);
     g.drawImage(img, 0, HEAD, W, H);
     let y = HEAD + 30; const x0 = W + 10;
     g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('BAĞLANTI LİSTESİ', x0, y); y += 26;
-    const cols = [0, 52, 210, 330, 520]; const head = ['KAPI','TT DURUMU','BUSK / PORT','ÇATI ATLAMA','KABLO'];
+    const cols = [0, 52, 210, 340, 520]; const head = ['KAPI','TT DURUMU','BUSK / SOKET','ÇATI ATLAMA','KABLO'];
     g.fillStyle = '#9aa4b5'; g.font = '700 11px Arial'; head.forEach((h,i)=>g.fillText(h, x0+cols[i], y)); y += 10;
     for (let n=1;n<=28;n++){
       const hi = houseInfo(n), t = TT[ttOf(n)], r = hrec(n);
@@ -485,7 +553,7 @@
       g.fillStyle = '#172033'; g.font = '700 14px Arial'; g.fillText(String(n), x0+cols[0], y-6);
       g.fillStyle = t.c; g.beginPath(); g.arc(x0+cols[1]+6, y-11, 6, 0, 7); g.fill();
       g.fillStyle = '#172033'; g.font = '13px Arial'; g.fillText(t.s, x0+cols[1]+18, y-6);
-      g.fillText(hi.busk ? hi.busk.label + (r.port ? ' · P'+r.port : '') : '—', x0+cols[2], y-6);
+      g.fillText(hi.busk ? hi.busk.label + (hi.socket ? ' · S'+hi.socket : '') : '—', x0+cols[2], y-6);
       g.fillStyle = hi.jumps.length ? '#a35a00' : '#9aa4b5'; g.fillText(hi.jumps.length ? hi.jumps.map(j=>'Kapı '+j).join(', ') : '—', x0+cols[3], y-6);
       g.fillStyle = '#172033'; g.fillText(hi.len ? `~${Math.round(hi.len)} m` : '—', x0+cols[4], y-6);
     }
@@ -495,9 +563,15 @@
     leg.forEach((l,i)=>{ const cx = x0 + (i%2)*300, cy = y + Math.floor(i/2)*24; g.fillStyle = l[0];
       if (l[1]==='line') g.fillRect(cx, cy-8, 22, 5); else if (l[1]==='dot'){ g.beginPath(); g.arc(cx+8, cy-6, 7, 0, 7); g.fill(); } else g.fillRect(cx, cy-13, 18, 14);
       g.fillStyle = '#2a3242'; g.font = '13px Arial'; g.fillText(l[2], cx+30, cy-1); });
+    y += Math.ceil(leg.length/2)*24 + 26; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('BUSK SOKETLERİ', x0, y); y += 8;
+    NET.nodes.filter(d=>d.type==='busk').forEach(d=>{ y += 24; g.fillStyle = '#0f766e'; g.font = '700 14px Arial'; g.fillText(`${d.label}  (${usedSockets(d)}/${SOCKETS})`, x0, y);
+      for (let k=1;k<=SOCKETS;k++){ const u = portsOf(d)[k] || {}, cx = x0 + ((k-1)%4)*150, cy = y + 22 + Math.floor((k-1)/4)*20;
+        g.fillStyle = (u.house||u.note) ? '#0f766e' : '#c4ccd8'; g.fillRect(cx, cy-12, 16, 14); g.fillStyle = '#fff'; g.font = '700 10px Arial'; g.fillText(String(k), cx+5, cy-1);
+        g.fillStyle = '#2a3242'; g.font = '12.5px Arial'; g.fillText((u.house ? 'Kapı '+u.house : (u.note||'boş')).slice(0,16), cx+22, cy); }
+      y += 42; });
     const notes = Array.from({length:28},(_,i)=>i+1).filter(n=>hrec(n).note);
-    if (notes.length){ y += Math.ceil(leg.length/2)*24 + 26; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('NOTLAR', x0, y); y += 22; g.font = '13px Arial'; g.fillStyle = '#2a3242';
-      notes.forEach(n=>{ if (y < H+HEAD-20){ g.fillText(`Kapı ${n}: ${hrec(n).note}`.slice(0,80), x0, y); y += 20; } }); }
+    if (notes.length){ y += 26; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('NOTLAR', x0, y); y += 22; g.font = '13px Arial'; g.fillStyle = '#2a3242';
+      notes.forEach(n=>{ if (y < H+HEAD+EXTRA-20){ g.fillText(`Kapı ${n}: ${hrec(n).note}`.slice(0,80), x0, y); y += 20; } }); }
     const a = document.createElement('a'); a.download = `yener-kablo-plani-${new Date().toISOString().slice(0,10)}.png`; a.href = cv.toDataURL('image/png'); a.click();
   };
 
