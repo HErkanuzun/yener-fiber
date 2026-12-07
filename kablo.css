@@ -193,3 +193,10 @@ table.houses tr.on{background:#fff4e5}
   .kx-main .mapcard{position:relative;top:0;height:1000px;border:0;box-shadow:none;page-break-after:always}
   .card,.busk{box-shadow:none;break-inside:avoid}
 }
+.side>*,.stack>*{min-width:0;max-width:100%}
+table.houses{table-layout:fixed}
+table.houses th:nth-child(1),table.houses td:nth-child(1){width:52px}
+table.houses th:nth-child(5),table.houses td:nth-child(5){width:58px}
+table.houses td{overflow:hidden;text-overflow:ellipsis}
+table.houses td:nth-child(2){white-space:normal}
+.field select{text-overflow:ellipsis}

@@ -62,7 +62,7 @@
   }
 
   // ---------- renkler ----------
-  const TT = {acik:{l:'Bağlandı · kablo evine geliyor, satışa açık', s:'Bağlandı', c:'#2f9e62', ink:'#fff'},
+  const TT = {acik:{l:'BUSK\'a bağlı · satışa açık', s:'BUSK\'a bağlı', c:'#2f9e62', ink:'#fff'},
               kapali:{l:'Bağlantı yok · satışa kapalı', s:'Bağlantı yok', c:'#1d2230', ink:'#fff'}};
   const LEGACY = {aldi:'acik', cekildi:'acik', bekliyor:'acik', almadi:'kapali'};
   const CABLE = {omurga:{l:'Omurga (ADSS)', c:'#d64545', w:5}, drop:{l:'Ev bağlantısı', c:'#315bce', w:3}, yeralti:{l:'Yer altı / boru', c:'#8a5a2b', w:3.5, dash:'9 6'}};
@@ -100,6 +100,12 @@
   const ttSet = n => { const v = hrec(n).tt; return v ? (LEGACY[v]||v) : ''; };
   const linked = n => hasDrop(n) || socketsOf(n).length > 0;   // BUSK soketine yazılan ya da kablosu çizilen ev bağlıdır
   const ttOf = n => ttSet(n) || (linked(n) ? 'acik' : 'kapali');   // ödeme/katılım bilgisi kullanılmaz
+  // Türk Telekom'un interneti açtığı daireler (houses[n].net = ["26A"] gibi)
+  const netUnits = n => ttOf(n)==='acik' ? (hrec(n).net||[]).map(String).filter(u=>unitsOf(n).includes(u)) : [];
+  const netState = n => { if (ttOf(n)!=='acik') return 'none'; const k = netUnits(n).length; return k===0 ? 'wait' : k===unitsOf(n).length ? 'on' : 'part'; };
+  const statusShort = n => ({none:'Bağlantı yok', wait:'Bağlı · internet bekliyor', on:'Bağlı · internet açık', part:'Bağlı · '+netUnits(n).join(', ')+' internet açık'})[netState(n)];
+  const NET_C = '#1c7ed6';
+  const wifi = (x, y, r=11) => `<g pointer-events="none"><circle cx="${x}" cy="${y}" r="${r}" fill="${NET_C}" stroke="#fff" stroke-width="2.2"/><path d="M ${R1(x-r*.5)} ${R1(y-r*.05)} Q ${x} ${R1(y-r*.6)} ${R1(x+r*.5)} ${R1(y-r*.05)} M ${R1(x-r*.27)} ${R1(y+r*.2)} Q ${x} ${R1(y-r*.1)} ${R1(x+r*.27)} ${R1(y+r*.2)}" stroke="#fff" stroke-width="${R1(r*.17)}" fill="none" stroke-linecap="round"/><circle cx="${x}" cy="${R1(y+r*.45)}" r="${R1(r*.13)}" fill="#fff"/></g>`;
   const V = p => view==='photo' ? warp().fwd(p) : p;               // şema → ekran
   const U = q => view==='photo' ? warp().inv(q) : q;               // ekran → şema
   const segLen = pts => { let s=0; for (let i=1;i<pts.length;i++){ const a=pos(pts[i-1]), b=pos(pts[i]); s+=Math.hypot(b.x-a.x,b.y-a.y); } return s/(NET.scale||8); };
@@ -174,7 +180,7 @@
       for (let n=1;n<=28;n++){
         const cs = houseCorners(n).map(V), st = ttOf(n), t = TT[st], c = V(houseCenter(n)), on = op('H',n), s = n===selH, hv = hoverT==='h'+n;
         o += `<g opacity="${on}"><polygon points="${cs.map(p=>`${R1(p.x)},${R1(p.y)}`).join(' ')}" fill="${t.c}" fill-opacity="${st==='acik'?.42:.38}" stroke="${s?'#ff8a00':hv?'#2f9e62':'#fff'}" stroke-width="${s||hv?4:1.5}" ${hv?'stroke-dasharray="7 4"':''} ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>
-          <g pointer-events="none">${(()=>{ const lb = NET.split?.[n] ? n+'AB' : String(n), w = lb.length>2 ? 42 : 30; return `<rect x="${R1(c.x-w/2)}" y="${R1(c.y-12)}" width="${w}" height="24" rx="8" fill="${t.c}" stroke="#fff" stroke-width="2"/><text x="${R1(c.x)}" y="${R1(c.y+6)}" text-anchor="middle" font-size="16" font-weight="800" fill="${t.ink}" ${F}>${lb}</text>`; })()}</g></g>`;
+          <g pointer-events="none">${(()=>{ const lb = NET.split?.[n] ? n+'AB' : String(n), w = lb.length>2 ? 42 : 30; return `<rect x="${R1(c.x-w/2)}" y="${R1(c.y-12)}" width="${w}" height="24" rx="8" fill="${t.c}" stroke="#fff" stroke-width="2"/><text x="${R1(c.x)}" y="${R1(c.y+6)}" text-anchor="middle" font-size="16" font-weight="800" fill="${t.ink}" ${F}>${lb}</text>${['on','part'].includes(netState(n))?wifi(R1(c.x+w/2+4), R1(c.y-12), 9):''}`; })()}</g></g>`;
       }
     } else {
       o += `<rect x="-3000" y="-3000" width="8000" height="8000" fill="#fbfaf6"/>`;
@@ -192,7 +198,7 @@
           <g clip-path="url(#${id})"><g opacity="${op('H',L)}">${half(L,`0,0 ${b.w/2},0 ${b.w/2},${b.h} 0,${b.h}`)}</g><g opacity="${op('H',R)}">${half(R,`${b.w/2},0 ${b.w},0 ${b.w},${b.h} ${b.w/2},${b.h}`)}</g></g>
           <path d="${f}" fill="none" stroke="#9a866f" stroke-width="2" pointer-events="none"/>
           <path d="M ${b.w/2} 4 L ${b.w/2} ${b.h-3}" stroke="#fff" stroke-width="3" pointer-events="none"/>
-          <g opacity="${op('H',L)}">${lab(L,b.w/4)}</g><g opacity="${op('H',R)}">${lab(R,b.w*.75)}</g>
+          <g opacity="${op('H',L)}">${lab(L,b.w/4)}${netState(L)!=='none'&&netState(L)!=='wait'?wifi(b.w/2-16,18):''}</g><g opacity="${op('H',R)}">${lab(R,b.w*.75)}${netState(R)!=='none'&&netState(R)!=='wait'?wifi(b.w-18,20):''}</g>
           ${!forExport && hoverT && hoverT[0]==='h' ? ring(+hoverT.slice(1),'#2f9e62',true) : ''}${selH ? ring(selH,'#ff8a00') : ''}
           <text x="${b.w/2}" y="${b.h+19}" text-anchor="middle" font-size="11" font-weight="700" fill="#9aa1ad" letter-spacing="1.5" ${F} pointer-events="none">${t+1}. BİNA</text>
         </g>`;
@@ -274,22 +280,22 @@
       + `<span><i class="ln" style="background:#d64545"></i>Omurga kablo</span><span><i class="ln" style="background:#315bce"></i>Ev bağlantısı</span>
       <span><i class="dash"></i>Yer altı / boru</span><span><i class="dot" style="background:#f08c00"></i>Çatıdan atlama</span>
       <span><i style="background:#0f766e"></i>Direk + BUSK</span><span><i class="dot" style="background:#6b7280"></i>Galvaniz direk</span>
-      <span><i class="dot" style="background:#7c3aed"></i>Menhol</span>`;
+      <span><i class="dot" style="background:#7c3aed"></i>Menhol</span><span><i class="dot" style="background:${NET_C}"></i>İnternet açık (TT)</span>`;
   }
   function renderTop(){
     if (!$('kpis')) return;
     let open=0, jumps=0; for (let n=1;n<=28;n++) if (ttOf(n)==='acik') open++;
     NET.cables.forEach(c=>{ jumps += cableInfo(c).jumps.length; });
     const B = busks(), used = B.reduce((s,d)=>s+usedSockets(d),0), cap = B.length*SOCKETS, total = NET.cables.reduce((s,c)=>s+segLen(c.pts),0);
-    $('kpis').innerHTML = `<div class="kpi"><b style="color:#2f9e62">${open}<span style="font-size:14px;color:#98a2b3"> / 28</span></b><small>Bağlanan ev</small><div class="bar"><i style="width:${open/28*100}%;background:#2f9e62"></i></div></div>
-      <div class="kpi"><b>${28-open}</b><small>Bağlantısı olmayan ev</small><div class="bar"><i style="width:${(28-open)/28*100}%;background:#1d2230"></i></div></div>
+    $('kpis').innerHTML = `<div class="kpi"><b style="color:#2f9e62">${open}<span style="font-size:14px;color:#98a2b3"> / 28</span></b><small>BUSK'a bağlı ev</small><div class="bar"><i style="width:${open/28*100}%;background:#2f9e62"></i></div></div>
+      ${(()=>{ let on=0, all=0; for (let n=1;n<=28;n++) if (ttOf(n)==='acik'){ all+=unitsOf(n).length; on+=netUnits(n).length; } return `<div class="kpi"><b style="color:${NET_C}">${on}<span style="font-size:14px;color:#98a2b3"> / ${all}</span></b><small>İnternet açılan hat</small><div class="bar"><i style="width:${all?on/all*100:0}%;background:${NET_C}"></i></div></div>`; })()}
       <div class="kpi"><b style="color:#0f766e">${used}<span style="font-size:14px;color:#98a2b3"> / ${cap}</span></b><small>Dolu soket · ${B.length} BUSK</small><div class="bar"><i style="width:${cap?used/cap*100:0}%;background:#0f766e"></i></div></div>
       <div class="kpi"><b>~${Math.round(total)} m</b><small>Kablo · ${jumps} çatı atlama</small><div class="bar"><i style="width:100%;background:#e4e8ef"></i></div></div>`;
   }
   function portTile(d, k){
     const u = portsOf(d)[k] || {}, n = u.house!=null ? unitHouse(u.house) : 0, t = n ? TT[ttOf(n)] : null, hl = sel?.kind==='house' && sel.n===n;
     if (!n && !u.note) return `<div class="port empty"><span class="pn">${k}</span><b>Boş</b></div>`;
-    return `<div class="port ${hl?'hl':''}" style="${t?`border-left-color:${t.c}`:''}" ${n?`data-pick="${n}"`:''}><span class="pn">${k}</span><b>${n?'Kapı '+esc(u.house):esc(u.note)}</b><small>${n ? (u.note ? esc(u.note) : t.s) : '&nbsp;'}</small></div>`;
+    return `<div class="port ${hl?'hl':''}" style="${t?`border-left-color:${t.c}`:''}" ${n?`data-pick="${n}"`:''}><span class="pn">${k}</span><b>${n?'Kapı '+esc(u.house):esc(u.note)}</b><small>${n ? (u.note ? esc(u.note) : (netUnits(n).includes(String(u.house)) ? '📶 İnternet açık' : 'İnternet bekliyor')) : '&nbsp;'}</small></div>`;
   }
   function buskCard(d){
     const used = usedSockets(d), hs = buskHouses(d), on = sel?.kind==='node' && sel.id===d.id;
@@ -301,7 +307,7 @@
     const B = busks(); $('buskSum').textContent = `${B.length} kutu · ${B.reduce((s,d)=>s+usedSockets(d),0)}/${B.length*SOCKETS} soket`;
     $('houseRows').innerHTML = Array.from({length:28},(_,i)=>i+1).map(n=>{
       const hi = houseInfo(n), t = TT[ttOf(n)];
-      return `<tr data-pick="${n}" class="${sel?.kind==='house'&&sel.n===n?'on':''}"><td><b>${n}</b>${NET.split?.[n]?' <span class="tag">A·B</span>':''}</td><td><span class="dot" style="background:${t.c}"></span>${t.s}</td>
+      return `<tr data-pick="${n}" class="${sel?.kind==='house'&&sel.n===n?'on':''}"><td><b>${n}</b>${NET.split?.[n]?' <span class="tag">A·B</span>':''}</td><td><span class="dot" style="background:${t.c}"></span>${statusShort(n)}${['on','part'].includes(netState(n))?' 📶':''}</td>
         <td>${hi.busk?`${esc(hi.busk.label)}${hi.sockets.length?` <span class="tag teal">${sockText(hi.sockets,n)}</span>`:''}`:'<span class="muted">—</span>'}</td>
         <td>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">${j}</span>`).join(''):'<span class="muted">—</span>'}</td><td>${hi.len?`~${Math.round(hi.len)} m`:'<span class="muted">—</span>'}</td></tr>`;
     }).join('');
@@ -312,11 +318,12 @@
     if (sel.kind==='house'){
       const n = sel.n, hi = houseInfo(n), r = hrec(n), t = TT[ttOf(n)];
       box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>Kapı No ${n}${NET.split?.[n]?' <span class="tag">2 daire · A/B</span>':''}</h2>
-        <p class="sub" style="margin-top:8px"><span class="pill" style="background:${t.c};color:${t.ink}">${t.l}</span></p>
+        <p class="sub" style="margin-top:8px"><span class="pill" style="background:${t.c};color:${t.ink}">${t.l}</span> ${ttOf(n)==='acik'?`<span class="pill" style="background:${netUnits(n).length?NET_C:'#eef2f7'};color:${netUnits(n).length?'#fff':'#475569'}">${netUnits(n).length?'📶 '+(netState(n)==='on'?'İnternet açık':netUnits(n).join(', ')+' internet açık'):'İnternet bekliyor'}</span>`:''}</p>
         ${editing?`<div class="field"><span>Durum</span><select id="fTT"><option value="" ${!ttSet(n)?'selected':''}>Otomatik (soket/kabloya göre) — şu an: ${TT[linked(n)?'acik':'kapali'].s}</option>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${ttSet(n)===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
         <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'—'}</dd><dt>Soket</dt><dd>${hi.sockets.length?hi.sockets.map(x=>`<span class="tag teal">${NET.split?.[n]?x.u+' → ':''}${x.k}. soket</span>`).join(''):hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&hi.missing>0?` <button class="kbtn sm" data-act="autoSock">Boş sokete ata</button>`:''}</dd>
         <dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m`:'—'}</dd><dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd>
         ${!editing&&r.note?`<dt>Not</dt><dd>${esc(r.note)}</dd>`:''}</dl>
+        ${editing&&ttOf(n)==='acik'?`<div class="field"><span>Türk Telekom interneti açtı mı?</span>${unitsOf(n).map(u=>`<label style="display:flex;gap:8px;align-items:center;color:var(--k-ink);font-weight:600"><input type="checkbox" data-net="${u}" ${netUnits(n).includes(u)?'checked':''} style="width:auto">${NET.split?.[n]?'Daire '+u.slice(-1)+': ':''}İnternet açıldı</label>`).join('')}</div>`:''}
         ${editing?`<label class="field" style="display:flex;gap:8px;align-items:center;color:var(--k-ink)"><input type="checkbox" id="fSplit" ${NET.split?.[n]?'checked':''} style="width:auto">Ev 2 daireye bölünmüş (A ve B ayrı hat)</label>`:''}
         ${editing?`<div class="field"><span>Not (TT ekibi görür)</span><textarea id="fNote" placeholder="ör. Kablo mutfak penceresinden giriyor">${esc(r.note||'')}</textarea></div>
         <p class="note">Kablo çekmek için planda bu evi basılı tut ve bir BUSK'ın üstüne bırak.</p><div class="btnrow"><button class="kbtn sm" data-act="drawFrom">✏️ Noktalı çiz (çatı atlamalı)</button></div>`:''}</section>`;
@@ -560,6 +567,8 @@
   });
   document.addEventListener('change', e=>{
     if (!editing || !sel) return; const id = e.target.id, v = (e.target.value||'').trim();
+    if (sel.kind==='house' && e.target.dataset.net){ const n=sel.n, u=e.target.dataset.net, on=e.target.checked;
+      mut(()=>{ const r = {...hrec(n)}; const set = new Set((r.net||[]).map(String)); on ? set.add(u) : set.delete(u); if (set.size) r.net=[...set]; else delete r.net; if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); return; }
     if (sel.kind==='house' && id==='fSplit'){ const n=sel.n, on=e.target.checked; mut(()=>setSplit(n, on)); return; }
     if (sel.kind==='house' && (id==='fTT'||id==='fNote')){ const n=sel.n;
       mut(()=>{ const r = {...hrec(n)}; r[id==='fTT'?'tt':'note'] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); return; }
@@ -599,8 +608,9 @@
   function setSplit(n, on){
     NET.split ||= {};
     const sk = socketsOf(n);
-    if (on){ NET.split[n] = 1; sk.forEach(x=>{ if (x.u===String(n)) x.busk.ports[x.k].house = n+'A'; }); const bk = sk[0]?.busk || houseInfo(n).busk; if (bk) autoSocket(bk, n); }
-    else { delete NET.split[n]; let first = true; sk.forEach(x=>{ if (first){ x.busk.ports[x.k].house = n; first = false; } else { delete x.busk.ports[x.k].house; if (!x.busk.ports[x.k].note) delete x.busk.ports[x.k]; } }); }
+    if (on){ if (NET.houses[n]?.net) NET.houses[n].net = NET.houses[n].net.map(String).includes(String(n)) ? [n+'A'] : []; NET.split[n] = 1; sk.forEach(x=>{ if (x.u===String(n)) x.busk.ports[x.k].house = n+'A'; }); const bk = sk[0]?.busk || houseInfo(n).busk; if (bk) autoSocket(bk, n); }
+    else { if (NET.houses[n]?.net) NET.houses[n].net = NET.houses[n].net.map(String).filter(u=>u===n+'A').map(()=>String(n));
+      delete NET.split[n]; let first = true; sk.forEach(x=>{ if (first){ x.busk.ports[x.k].house = n; first = false; } else { delete x.busk.ports[x.k].house; if (!x.busk.ports[x.k].note) delete x.busk.ports[x.k]; } }); }
   }
   function migrate(n){
     n.nodes ||= []; n.cables ||= []; n.houses ||= {}; n.calib ||= {}; n.scale ||= 8;
@@ -703,7 +713,7 @@
       g.strokeStyle = '#eef1f6'; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0+TW-36, y); g.stroke(); y += 24;
       g.fillStyle = '#0f172a'; g.font = '700 14px Arial'; g.fillText(String(n) + (NET.split?.[n]?' A/B':''), x0, y-6);
       g.fillStyle = t.c; g.beginPath(); g.arc(x0+cols[1]+6, y-11, 6, 0, 7); g.fill();
-      g.fillStyle = '#0f172a'; g.font = '13px Arial'; g.fillText(t.s, x0+cols[1]+18, y-6);
+      g.fillStyle = '#0f172a'; g.font = '12px Arial'; g.fillText(({none:'Bağlantı yok', wait:'Bağlı · int. bekliyor', on:'Bağlı · internet açık', part:'Bağlı · kısmen açık'})[netState(n)], x0+cols[1]+18, y-6);
       g.fillText(hi.busk ? hi.busk.label + (hi.sockets.length ? ' · '+sockText(hi.sockets,n) : '') : '—', x0+cols[2], y-6);
       g.fillStyle = hi.jumps.length ? '#a35a00' : '#98a2b3'; g.fillText(hi.jumps.length ? hi.jumps.map(j=>'Kapı '+j).join(', ') : '—', x0+cols[3], y-6);
       g.fillStyle = '#0f172a'; g.fillText(hi.len ? `~${Math.round(hi.len)} m` : '—', x0+cols[4], y-6);
@@ -715,7 +725,7 @@
         g.fillStyle = f ? '#0f172a' : '#98a2b3'; g.font = '12.5px Arial'; g.fillText((u.house ? 'Kapı '+u.house+(u.note?' · '+u.note:'') : (u.note||'boş')).slice(0,20), cx+24, cy); }
       y += 46; });
     y += 24; sec('İŞARETLER'); y += 22;
-    const leg = [['#2f9e62','box','Bağlandı (satışa açık)'],['#1d2230','box','Bağlantı yok (satışa kapalı)'],['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#f08c00','dot','Çatıdan atlama'],['#0f766e','box','Direk + BUSK'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','dot','Menhol']];
+    const leg = [['#2f9e62','box','BUSK\'a bağlı (satışa açık)'],['#1d2230','box','Bağlantı yok (satışa kapalı)'],['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#f08c00','dot','Çatıdan atlama'],['#0f766e','box','Direk + BUSK'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','dot','Menhol'],[NET_C,'dot','İnternet açık (TT)']];
     leg.forEach((l,i)=>{ const cx = x0 + (i%2)*310, cy = y + Math.floor(i/2)*24; g.fillStyle = l[0];
       if (l[1]==='line') g.fillRect(cx, cy-8, 22, 5); else if (l[1]==='dot'){ g.beginPath(); g.arc(cx+8, cy-6, 7, 0, 7); g.fill(); } else g.fillRect(cx, cy-13, 18, 14);
       g.fillStyle = '#334155'; g.font = '13px Arial'; g.fillText(l[2], cx+30, cy-1); });
