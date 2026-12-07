@@ -191,6 +191,34 @@
      "x": 812,
      "y": 1350,
      "label": "Site girişi (TT)"
+    },
+    {
+     "id": "E1",
+     "type": "splice",
+     "x": 746,
+     "y": 1201,
+     "label": "Ek-1"
+    },
+    {
+     "id": "E2",
+     "type": "splice",
+     "x": 746,
+     "y": 643,
+     "label": "Ek-2"
+    },
+    {
+     "id": "E3",
+     "type": "splice",
+     "x": 746,
+     "y": 364,
+     "label": "Ek-3"
+    },
+    {
+     "id": "E4",
+     "type": "splice",
+     "x": 746,
+     "y": 68,
+     "label": "Ek-4"
     }
    ],
    "cables": [
@@ -455,7 +483,7 @@
     }
    ],
    "houses": {},
-   "updated": "2026-12-07T11:28:19.857Z"
+   "updated": "2026-12-07T11:29:05.335Z"
   }
  },
  "private": {
