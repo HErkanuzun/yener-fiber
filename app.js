@@ -84,7 +84,9 @@
   function buildPublic(){
     const houses = {};
     for (let n=1;n<=28;n++){ const h=house(n); if (h.p!=='pending' || h.pay!=='none' || h.sub){ houses[n] = {p:h.p, pay:h.pay}; if (h.sub) houses[n].s = h.sub; } }
-    return {title: title(), houses};   // tutarlar herkese açık kısma yazılmaz
+    const pub = {title: title(), houses};   // tutarlar herkese açık kısma yazılmaz
+    if (DATA?.public?.network) pub.network = DATA.public.network;   // kablo planı (kablo.html) korunur
+    return pub;
   }
 
   // ---------- GitHub ----------
