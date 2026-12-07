@@ -82,7 +82,7 @@
     {id:'D5', type:'pole', x:800, y:930,  label:'Direk (22 önü)'},
     {id:'D6', type:'pole', x:668, y:1308, label:'Direk (20 altı)'},
     {id:'M1', type:'menhol', x:430, y:1504, label:'Site giriş menholü'}   // 1. binanın sol alt köşesinden 40 m sağ, 30 m aşağı
-  ], cables:[], houses:{}, calib:{}, v:3});
+  ], cables:[], houses:{}, calib:{}, split:{8:1, 26:1}, v:4});
 
   // ---------- durum ----------
   let DATA = null, NET = DEFAULT_NET(), TOKEN = null, dirty = false, editing = false;
@@ -123,19 +123,26 @@
     const jumps = []; c.pts.slice(1,-1).forEach(p=>{ const q=pos(p), n=houseAt(q.x,q.y); if (n && n!==house && !jumps.includes(n)) jumps.push(n); });
     return {house, other, busk: house ? buskFrom(other) : null, jumps, len:segLen(c.pts)};
   }
-  function socketOf(n){ for (const d of busks()) for (const [k,p] of Object.entries(portsOf(d))) if (p && +p.house===n) return {busk:d, k:+k}; return null; }
-  function autoSocket(d, n){
-    if (!d || d.type!=='busk' || !n) return 0; d.ports ||= {};
-    const ex = Object.entries(d.ports).find(([k,p])=>p && +p.house===n); if (ex) return +ex[0];
-    if (socketOf(n)) return 0;
-    for (let k=1;k<=SOCKETS;k++) if (!d.ports[k] || !(d.ports[k].house || d.ports[k].note)){ d.ports[k] = {house:n}; return k; }
-    return 0;
+  // İkiye bölünmüş evlerde (8, 26) her daire ayrı hat alır: soketlerde "26A", "26B" diye geçer
+  const unitsOf = n => NET.split && NET.split[n] ? [n+'A', n+'B'] : [String(n)];
+  const unitHouse = u => parseInt(u, 10) || 0;
+  const unitVal = u => /^\d+$/.test(String(u)) ? +u : String(u);
+  const allUnits = () => Array.from({length:28},(_,i)=>unitsOf(i+1)).flat();
+  function socketOfUnit(u){ for (const d of busks()) for (const [k,p] of Object.entries(portsOf(d))) if (p && p.house!=null && String(p.house)===String(u)) return {busk:d, k:+k}; return null; }
+  function socketsOf(n){ const r=[]; for (const d of busks()) for (const [k,p] of Object.entries(portsOf(d))) if (p && p.house!=null && unitHouse(p.house)===n) r.push({busk:d, k:+k, u:String(p.house)}); return r.sort((a,b)=>a.u.localeCompare(b.u)); }
+  const socketOf = n => socketsOf(n)[0] || null;
+  function autoSocket(d, n){   // evin soketi olmayan dairelerini bu BUSK'ın boş soketlerine yazar; yazılan soket numaralarını döndürür
+    const got = []; if (!d || d.type!=='busk' || !n) return got; d.ports ||= {};
+    for (const u of unitsOf(n)){ if (socketOfUnit(u)) continue;
+      for (let k=1;k<=SOCKETS;k++) if (!d.ports[k] || !(d.ports[k].house || d.ports[k].note)){ d.ports[k] = {...(d.ports[k]||{}), house:unitVal(u)}; got.push(k); break; } }
+    return got;
   }
+  const sockText = (sk, n) => sk.map(x=> NET.split?.[n] ? `S${x.k} (${x.u.slice(-1)})` : `S${x.k}`).join(', ');
   function houseInfo(n){
     const cs = NET.cables.filter(c=>c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n).map(c=>({c, ...cableInfo(c)}));
-    const sk = socketOf(n), jumps = [...new Set(cs.flatMap(x=>x.jumps))];
-    const busk = sk?.busk || cs.map(x=>x.busk).find(Boolean) || null;
-    return {cables:cs, jumps, busk, socket: sk ? sk.k : 0, len:cs.reduce((s,x)=>s+x.len,0)};
+    const sk = socketsOf(n), jumps = [...new Set(cs.flatMap(x=>x.jumps))];
+    const busk = sk[0]?.busk || cs.map(x=>x.busk).find(Boolean) || null;
+    return {cables:cs, jumps, busk, sockets: sk, missing: unitsOf(n).length - sk.length, len:cs.reduce((s,x)=>s+x.len,0)};
   }
   function buskHouses(d){ const s = []; for (let n=1;n<=28;n++){ if (houseInfo(n).busk?.id===d.id) s.push(n); } return s; }
 
@@ -166,7 +173,7 @@
       for (let n=1;n<=28;n++){
         const cs = houseCorners(n).map(V), st = ttOf(n), t = TT[st], c = V(houseCenter(n)), on = op('H',n), s = n===selH, hv = hoverT==='h'+n;
         o += `<g opacity="${on}"><polygon points="${cs.map(p=>`${R1(p.x)},${R1(p.y)}`).join(' ')}" fill="${t.c}" fill-opacity="${st==='acik'?.42:.38}" stroke="${s?'#ff8a00':hv?'#2f9e62':'#fff'}" stroke-width="${s||hv?4:1.5}" ${hv?'stroke-dasharray="7 4"':''} ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>
-          <g pointer-events="none"><rect x="${R1(c.x-15)}" y="${R1(c.y-12)}" width="30" height="24" rx="8" fill="${t.c}" stroke="#fff" stroke-width="2"/><text x="${R1(c.x)}" y="${R1(c.y+6)}" text-anchor="middle" font-size="16" font-weight="800" fill="${t.ink}" ${F}>${n}</text></g></g>`;
+          <g pointer-events="none">${(()=>{ const lb = NET.split?.[n] ? n+'AB' : String(n), w = lb.length>2 ? 42 : 30; return `<rect x="${R1(c.x-w/2)}" y="${R1(c.y-12)}" width="${w}" height="24" rx="8" fill="${t.c}" stroke="#fff" stroke-width="2"/><text x="${R1(c.x)}" y="${R1(c.y+6)}" text-anchor="middle" font-size="16" font-weight="800" fill="${t.ink}" ${F}>${lb}</text>`; })()}</g></g>`;
       }
     } else {
       o += `<rect x="-3000" y="-3000" width="8000" height="8000" fill="#fbfaf6"/>`;
@@ -176,7 +183,7 @@
       BUILDINGS.forEach((b,t)=>{
         const L=t*2+1, R=t*2+2, f=roofPath(b), id=`rf${t}${forExport?'e':''}`;
         const half = (n,pts) => `<polygon points="${pts}" fill="${TT[ttOf(n)].c}" stroke="#fff" stroke-width="3" ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>`;
-        const lab = (n,x) => `<text x="${x}" y="${b.h/2+9}" text-anchor="middle" font-size="26" font-weight="800" fill="${TT[ttOf(n)].ink}" ${F} pointer-events="none">${n}</text>`;
+        const lab = (n,x) => `<text x="${x}" y="${b.h/2+(NET.split?.[n]?3:9)}" text-anchor="middle" font-size="26" font-weight="800" fill="${TT[ttOf(n)].ink}" ${F} pointer-events="none">${n}</text>${NET.split?.[n]?`<text x="${x}" y="${b.h/2+24}" text-anchor="middle" font-size="12.5" font-weight="800" fill="${TT[ttOf(n)].ink}" opacity=".85" letter-spacing="1" ${F} pointer-events="none">A · B</text>`:''}`;
         const ring = (n,col,dash) => (n===L||n===R) ? `<rect x="${n===L?3:b.w/2+3}" y="3" width="${b.w/2-6}" height="${b.h-6}" fill="none" stroke="${col}" stroke-width="4.5" rx="5" ${dash?'stroke-dasharray="7 4"':''} pointer-events="none"/>` : '';
         o += `<g transform="translate(${b.x} ${b.y}) rotate(${b.r} ${b.w/2} ${b.h/2})">
           <path d="${f}" fill="#b7a28d" opacity=".3" transform="translate(4 5)"/>
@@ -279,9 +286,9 @@
       <div class="kpi"><b>~${Math.round(total)} m</b><small>Kablo · ${jumps} çatı atlama</small><div class="bar"><i style="width:100%;background:#e4e8ef"></i></div></div>`;
   }
   function portTile(d, k){
-    const u = portsOf(d)[k] || {}, n = +u.house || 0, t = n ? TT[ttOf(n)] : null, hl = sel?.kind==='house' && sel.n===n;
+    const u = portsOf(d)[k] || {}, n = u.house!=null ? unitHouse(u.house) : 0, t = n ? TT[ttOf(n)] : null, hl = sel?.kind==='house' && sel.n===n;
     if (!n && !u.note) return `<div class="port empty"><span class="pn">${k}</span><b>Boş</b></div>`;
-    return `<div class="port ${hl?'hl':''}" style="${t?`border-left-color:${t.c}`:''}" ${n?`data-pick="${n}"`:''}><span class="pn">${k}</span><b>${n?'Kapı '+n:esc(u.note)}</b><small>${n ? (u.note ? esc(u.note) : t.s) : '&nbsp;'}</small></div>`;
+    return `<div class="port ${hl?'hl':''}" style="${t?`border-left-color:${t.c}`:''}" ${n?`data-pick="${n}"`:''}><span class="pn">${k}</span><b>${n?'Kapı '+esc(u.house):esc(u.note)}</b><small>${n ? (u.note ? esc(u.note) : t.s) : '&nbsp;'}</small></div>`;
   }
   function buskCard(d){
     const used = usedSockets(d), hs = buskHouses(d), on = sel?.kind==='node' && sel.id===d.id;
@@ -293,8 +300,8 @@
     const B = busks(); $('buskSum').textContent = `${B.length} kutu · ${B.reduce((s,d)=>s+usedSockets(d),0)}/${B.length*SOCKETS} soket`;
     $('houseRows').innerHTML = Array.from({length:28},(_,i)=>i+1).map(n=>{
       const hi = houseInfo(n), t = TT[ttOf(n)];
-      return `<tr data-pick="${n}" class="${sel?.kind==='house'&&sel.n===n?'on':''}"><td><b>${n}</b></td><td><span class="dot" style="background:${t.c}"></span>${t.s}</td>
-        <td>${hi.busk?`${esc(hi.busk.label)}${hi.socket?` <span class="tag teal">S${hi.socket}</span>`:''}`:'<span class="muted">—</span>'}</td>
+      return `<tr data-pick="${n}" class="${sel?.kind==='house'&&sel.n===n?'on':''}"><td><b>${n}</b>${NET.split?.[n]?' <span class="tag">A·B</span>':''}</td><td><span class="dot" style="background:${t.c}"></span>${t.s}</td>
+        <td>${hi.busk?`${esc(hi.busk.label)}${hi.sockets.length?` <span class="tag teal">${sockText(hi.sockets,n)}</span>`:''}`:'<span class="muted">—</span>'}</td>
         <td>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">${j}</span>`).join(''):'<span class="muted">—</span>'}</td><td>${hi.len?`~${Math.round(hi.len)} m`:'<span class="muted">—</span>'}</td></tr>`;
     }).join('');
     renderDetail();
@@ -303,12 +310,13 @@
     const box = $('detail'); if (!sel){ box.innerHTML = PAGE==='edit' ? guideHTML() : ''; return; }
     if (sel.kind==='house'){
       const n = sel.n, hi = houseInfo(n), r = hrec(n), t = TT[ttOf(n)];
-      box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>Kapı No ${n}</h2>
+      box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>Kapı No ${n}${NET.split?.[n]?' <span class="tag">2 daire · A/B</span>':''}</h2>
         <p class="sub" style="margin-top:8px"><span class="pill" style="background:${t.c};color:${t.ink}">${t.l}</span></p>
         ${editing?`<div class="field"><span>Durum</span><select id="fTT"><option value="" ${!ttSet(n)?'selected':''}>Otomatik (kabloya göre) — şu an: ${TT[hasDrop(n)?'acik':'kapali'].s}</option>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${ttSet(n)===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
-        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'—'}</dd><dt>Soket</dt><dd>${hi.socket?`${hi.socket}. soket`:hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&!hi.socket?` <button class="kbtn sm" data-act="autoSock">Boş sokete ata</button>`:''}</dd>
+        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'—'}</dd><dt>Soket</dt><dd>${hi.sockets.length?hi.sockets.map(x=>`<span class="tag teal">${NET.split?.[n]?x.u+' → ':''}${x.k}. soket</span>`).join(''):hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&hi.missing>0?` <button class="kbtn sm" data-act="autoSock">Boş sokete ata</button>`:''}</dd>
         <dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m`:'—'}</dd><dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd>
         ${!editing&&r.note?`<dt>Not</dt><dd>${esc(r.note)}</dd>`:''}</dl>
+        ${editing?`<label class="field" style="display:flex;gap:8px;align-items:center;color:var(--k-ink)"><input type="checkbox" id="fSplit" ${NET.split?.[n]?'checked':''} style="width:auto">Ev 2 daireye bölünmüş (A ve B ayrı hat)</label>`:''}
         ${editing?`<div class="field"><span>Not (TT ekibi görür)</span><textarea id="fNote" placeholder="ör. Kablo mutfak penceresinden giriyor">${esc(r.note||'')}</textarea></div>
         <p class="note">Kablo çekmek için planda bu evi basılı tut ve bir BUSK'ın üstüne bırak.</p><div class="btnrow"><button class="kbtn sm" data-act="drawFrom">✏️ Noktalı çiz (çatı atlamalı)</button></div>`:''}</section>`;
     } else if (sel.kind==='cable'){
@@ -342,9 +350,9 @@
       <dt>5</dt><dd style="font-weight:500">Uyduda numaralar çatılara tam oturmuyorsa <b>Evleri hizala</b> ile düzelt.</dd></dl></section>`;
   }
   function socketEditor(d){
-    const P = portsOf(d), hs = buskHouses(d), taken = n => { const s = socketOf(n); return s && s.busk.id!==d.id ? s.busk.label : ''; };
-    const opts = cur => `<option value="">Boş</option>` + Array.from({length:28},(_,i)=>i+1).map(n=>{ const t = taken(n);
-      return `<option value="${n}" ${+cur===n?'selected':''}>Kapı ${n}${hs.includes(n)?' ●':''}${t?` (${esc(t)})`:''}</option>`; }).join('');
+    const P = portsOf(d), hs = buskHouses(d), taken = u => { const s = socketOfUnit(u); return s && s.busk.id!==d.id ? s.busk.label : ''; };
+    const opts = cur => `<option value="">Boş</option>` + allUnits().map(u=>{ const t = taken(u);
+      return `<option value="${u}" ${cur!=null&&String(cur)===u?'selected':''}>Kapı ${u}${hs.includes(unitHouse(u))?' ●':''}${t?` (${esc(t)})`:''}</option>`; }).join('');
     return `<div class="field" style="margin-bottom:-4px"><span>SOKETLER · ${usedSockets(d)}/${SOCKETS} dolu</span></div><div class="sockets">${Array.from({length:SOCKETS},(_,i)=>{ const k=i+1, u=P[k]||{}, used=u.house||u.note;
       return `<div class="sock ${used?'used':''}"><span class="sn">${k}</span><select data-sock="${k}">${opts(u.house)}</select><input data-socknote="${k}" value="${esc(u.note||'')}" placeholder="Adres / not"></div>`; }).join('')}</div>
       <p class="note">● bu BUSK'a kabloyla bağlı ev. Ev BUSK'a sürüklenince ilk boş sokete kendiliğinden yazılır.</p>`;
@@ -386,7 +394,7 @@
     mut(()=>{ NET.cables.push(c);
       const n = hasHouse ? +(from[0]==='h' ? from : to).slice(1) : 0, other = node(from[0]==='h' ? to : from);
       const bk = other ? buskFrom(other.id) : null;
-      if (n && bk){ const k = autoSocket(bk, n), other2 = bk; msg = k ? `Kapı ${n} → ${other2.label}, ${k}. soket` : `Kapı ${n} → ${other2.label}${socketOf(n)?'':' (soketler dolu)'}`; }
+      if (n && bk){ const ks = autoSocket(bk, n); msg = ks.length ? `Kapı ${n} → ${bk.label}, ${ks.join(' ve ')}. soket` : `Kapı ${n} → ${bk.label}${socketOf(n)?'':' (soketler dolu)'}`; }
       else msg = n ? `Kapı ${n} kablosu eklendi` : `${CABLE[type].l} eklendi`;
       sel = {kind:'cable', id:c.id}; });
     toast(msg + '.', true);
@@ -539,7 +547,7 @@
     else if (a==='toConnect'){ mode='connect'; render(); }
     else if (a==='toPhoto'){ view='photo'; store.set('yf_view', view); render(); }
     else if (a==='resetCalib'){ if (confirm('Ev hizalaması varsayılana dönsün mü?')) mut(()=>{ NET.calib = {}; }); }
-    else if (a==='autoSock' && sel?.kind==='house'){ const n=sel.n, bk=houseInfo(n).busk; mut(()=>{ if (!autoSocket(bk,n)) toast(`${bk.label} soketleri dolu.`); }); }
+    else if (a==='autoSock' && sel?.kind==='house'){ const n=sel.n, bk=houseInfo(n).busk; mut(()=>{ if (!autoSocket(bk,n).length) toast(`${bk.label} soketleri dolu.`); }); }
     else if (a==='drawFrom' && sel?.kind==='house'){ const c=houseCenter(sel.n); mode='draw'; ctype='drop'; draft={type:'drop', pts:[{x:R1(c.x), y:R1(c.y), ref:'h'+sel.n}]}; render(); }
     else if (a==='drawFromNode' && sel?.kind==='node'){ const d=node(sel.id); mode='draw'; draft={type:ctype, pts:[{x:d.x, y:d.y, ref:d.id}]}; render(); }
     else if (a==='delCable' && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables = NET.cables.filter(c=>c.id!==id); }); }
@@ -551,15 +559,16 @@
   });
   document.addEventListener('change', e=>{
     if (!editing || !sel) return; const id = e.target.id, v = (e.target.value||'').trim();
+    if (sel.kind==='house' && id==='fSplit'){ const n=sel.n, on=e.target.checked; mut(()=>setSplit(n, on)); return; }
     if (sel.kind==='house' && (id==='fTT'||id==='fNote')){ const n=sel.n;
       mut(()=>{ const r = {...hrec(n)}; r[id==='fTT'?'tt':'note'] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); return; }
     if (sel.kind==='cable'){ const c=NET.cables.find(x=>x.id===sel.id); if (id==='fType') mut(()=>{ c.type=v; }); if (id==='fCNote') mut(()=>{ c.note=v; }); return; }
     if (sel.kind!=='node') return; const d = node(sel.id);
     const sk = e.target.dataset.sock, skn = e.target.dataset.socknote;
     if (sk || skn){ const k = sk || skn;
-      if (sk && v){ const o = socketOf(+v); if (o && !(o.busk.id===d.id && o.k===+k) && !confirm(`Kapı ${v} şu an ${o.busk.label} ${o.k}. sokette. Buraya taşınsın mı?`)){ render(); return; } }
+      if (sk && v){ const o = socketOfUnit(v); if (o && !(o.busk.id===d.id && o.k===+k) && !confirm(`Kapı ${v} şu an ${o.busk.label} ${o.k}. sokette. Buraya taşınsın mı?`)){ render(); return; } }
       mut(()=>{ d.ports ||= {}; const cur = {...(d.ports[k]||{})};
-        if (sk){ if (v){ const o = socketOf(+v); if (o){ delete o.busk.ports[o.k].house; if (!o.busk.ports[o.k].note) delete o.busk.ports[o.k]; } cur.house = +v; } else delete cur.house; }
+        if (sk){ if (v){ const o = socketOfUnit(v); if (o){ delete o.busk.ports[o.k].house; if (!o.busk.ports[o.k].note) delete o.busk.ports[o.k]; } cur.house = unitVal(v); } else delete cur.house; }
         else { if (v) cur.note = v; else delete cur.note; }
         if (cur.house || cur.note) d.ports[k] = cur; else delete d.ports[k]; });
       return; }
@@ -586,6 +595,12 @@
     if (h && c.type==='omurga') c.type = 'drop';
     if (h && o){ const bk = buskFrom(o); if (bk) autoSocket(bk, +h.slice(1)); }
   }
+  function setSplit(n, on){
+    NET.split ||= {};
+    const sk = socketsOf(n);
+    if (on){ NET.split[n] = 1; sk.forEach(x=>{ if (x.u===String(n)) x.busk.ports[x.k].house = n+'A'; }); const bk = sk[0]?.busk || houseInfo(n).busk; if (bk) autoSocket(bk, n); }
+    else { delete NET.split[n]; let first = true; sk.forEach(x=>{ if (first){ x.busk.ports[x.k].house = n; first = false; } else { delete x.busk.ports[x.k].house; if (!x.busk.ports[x.k].note) delete x.busk.ports[x.k]; } }); }
+  }
   function migrate(n){
     n.nodes ||= []; n.cables ||= []; n.houses ||= {}; n.calib ||= {}; n.scale ||= 8;
     const old = (n.v||1) < 2;
@@ -605,7 +620,11 @@
       const order = ['kirmizi','sari','yesil','mavi'];
       n.nodes.filter(d=>d.type==='busk').sort((a,b)=>b.y-a.y).forEach((d,i)=>{ if (/^BUSK-\d+$/.test(d.label)) d.label = `BUSK-${i+1}`; if (!d.core && order[i]) d.core = order[i]; });
     }
-    n.v = 3; if (old){ const keep = NET; NET = n; n.cables.forEach(tidyCable); NET = keep; } return n;
+    const v4 = (n.v||1) < 4;
+    n.v = 4; const keep = NET; NET = n;
+    if (old) n.cables.forEach(tidyCable);
+    if (v4){ n.split ||= {}; [8,26].forEach(h=>{ if (!n.split[h]) setSplit(h, true); }); }   // 8 ve 26: ikiye bölünmüş evler
+    NET = keep; return n;
   }
   function applyData(d){
     DATA = d; NET = migrate(d?.public?.network ? JSON.parse(JSON.stringify(d.public.network)) : DEFAULT_NET());
@@ -681,10 +700,10 @@
     for (let n=1;n<=28;n++){
       const hi = houseInfo(n), t = TT[ttOf(n)];
       g.strokeStyle = '#eef1f6'; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0+TW-36, y); g.stroke(); y += 24;
-      g.fillStyle = '#0f172a'; g.font = '700 14px Arial'; g.fillText(String(n), x0, y-6);
+      g.fillStyle = '#0f172a'; g.font = '700 14px Arial'; g.fillText(String(n) + (NET.split?.[n]?' A/B':''), x0, y-6);
       g.fillStyle = t.c; g.beginPath(); g.arc(x0+cols[1]+6, y-11, 6, 0, 7); g.fill();
       g.fillStyle = '#0f172a'; g.font = '13px Arial'; g.fillText(t.s, x0+cols[1]+18, y-6);
-      g.fillText(hi.busk ? hi.busk.label + (hi.socket ? ' · S'+hi.socket : '') : '—', x0+cols[2], y-6);
+      g.fillText(hi.busk ? hi.busk.label + (hi.sockets.length ? ' · '+sockText(hi.sockets,n) : '') : '—', x0+cols[2], y-6);
       g.fillStyle = hi.jumps.length ? '#a35a00' : '#98a2b3'; g.fillText(hi.jumps.length ? hi.jumps.map(j=>'Kapı '+j).join(', ') : '—', x0+cols[3], y-6);
       g.fillStyle = '#0f172a'; g.fillText(hi.len ? `~${Math.round(hi.len)} m` : '—', x0+cols[4], y-6);
     }

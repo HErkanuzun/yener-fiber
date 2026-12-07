@@ -89,7 +89,7 @@ a{color:inherit}
 
 /* yan panel */
 .side{display:grid;gap:14px;align-content:start;min-width:0}
-.kx-edit .side{overflow:auto;padding-right:2px}
+.kx-edit .side{overflow-y:auto;overflow-x:hidden;padding-right:2px}
 .stack{display:grid;gap:14px}
 .card{background:#fff;border:1px solid var(--k-line);border-radius:var(--k-r);box-shadow:var(--k-shadow);padding:16px}
 .card h2{margin:0;font-size:16px;letter-spacing:-.02em}
@@ -141,7 +141,9 @@ a{color:inherit}
 table.houses{width:100%;border-collapse:collapse;font-size:12.5px}
 table.houses th{text-align:left;font:700 9.5px/1.2 "Geist Mono",monospace;letter-spacing:.07em;color:var(--k-faint);padding:7px 6px;border-bottom:1px solid var(--k-line);white-space:nowrap}
 table.houses td{padding:7px 6px;border-bottom:1px solid #f0f2f6;vertical-align:middle;white-space:nowrap}
-table.houses td:nth-child(4){white-space:normal}
+table.houses td:nth-child(3),table.houses td:nth-child(4){white-space:normal}
+.kx-edit table.houses{font-size:12px}
+.kx-edit table.houses td{padding:6px 4px}
 table.houses tbody tr{cursor:pointer}
 table.houses tbody tr:hover{background:#f6f8fc}
 table.houses tr.on{background:#fff4e5}
