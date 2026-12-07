@@ -1,20 +1,28 @@
-/* Yener Sitesi Fiber — kablo planı (kablo.html).
-   Veri: data.json içindeki public.network = {v, scale, nodes:[{id,type,x,y,label}], cables:[{id,type,pts:[{x,y,ref?}],note}], houses:{n:{tt,port,note}}}
-   Herkes görüntüler; düzenleme GitHub anahtarıyla yapılır ve sadece public.network kısmı değişir (ev/ödeme kayıtlarına dokunulmaz). */
+/* Yener Sitesi Fiber — kablo planı.
+   kablo.html (data-page="view"): Türk Telekom'a gösterilen, sadece okunur sayfa.
+   kablo-duzenle.html (data-page="edit"): yöneticinin düzenlediği sayfa (GitHub anahtarıyla kaydeder).
+   Veri: data.json → public.network = {v, scale, nodes:[{id,type,x,y,label,ports?}], cables:[{id,type,pts:[{x,y,ref?}],note}], houses:{n:{tt,note}}, calib:{n:[x,y]}, updated}
+   Bütün konumlar şema (plan) koordinatındadır; uydu görünümü bunları ev eşleşmelerinden kurulan bir dönüşümle fotoğrafa yansıtır.
+   Ev durumu iki türlüdür: kablo evine kadar gidiyor (satışa açık, yeşil) / gitmiyor (satışa kapalı, siyah).
+   Kayıt sadece public.network'ü değiştirir; ev, ödeme ve abonelik kayıtlarına dokunmaz. */
 (() => {
+  const PAGE = document.body.dataset.page === 'edit' ? 'edit' : 'view';
   const REPO = 'HErkanuzun/yener-fiber', FILE = 'data.json', BRANCH = 'main';
   const API = `https://api.github.com/repos/${REPO}/contents/${FILE}`;
+  const PHOTO = 'uydu.jpg?v=1', PK = 2.5, PHOTO_W = 356*PK, PHOTO_H = 752*PK;   // fotoğraf ham 356×752; ekranda 2,5 katı
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const store = { get:k=>{try{return localStorage.getItem(k)}catch{return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}, del:k=>{try{localStorage.removeItem(k)}catch{}} };
   const te = new TextEncoder(), td = new TextDecoder();
   const b64e = u8 => { let s=''; for (let i=0;i<u8.length;i+=0x8000) s += String.fromCharCode.apply(null, u8.subarray(i,i+0x8000)); return btoa(s); };
   const b64d = s => Uint8Array.from(atob(s.replace(/\s/g,'')), c => c.charCodeAt(0));
+  const R1 = v => Math.round(v*10)/10;
+  const F = 'font-family="Geist,Arial,Helvetica,sans-serif"';
 
-  // ---- plan geometrisi (app.js ile aynı) ----
+  // ---------- şema geometrisi (app.js ile aynı) ----------
   const BUILDINGS = [{x:545,y:24,w:165,h:96,r:-1.5},{x:110,y:24,w:165,h:96,r:0},{x:327,y:167,w:165,h:96,r:0},{x:545,y:310,w:165,h:96,r:1.5},{x:110,y:310,w:165,h:96,r:-1.5},{x:327,y:453,w:165,h:96,r:-1.5},{x:545,y:596,w:165,h:96,r:0},{x:110,y:596,w:165,h:96,r:1.5},{x:327,y:739,w:165,h:96,r:1.5},{x:545,y:882,w:165,h:96,r:-1.5},{x:110,y:882,w:165,h:96,r:0},{x:327,y:1025,w:165,h:96,r:0},{x:545,y:1168,w:165,h:96,r:1.5},{x:110,y:1168,w:165,h:96,r:-1.5}]
     .sort((a,b)=> a.x-b.x || (a.x===327 ? a.y-b.y : b.y-a.y));
-  const FULL = {x:80, y:0, w:930, h:1385};
+  const FULL = { plan:{x:70, y:0, w:950, h:1565}, photo:{x:0, y:0, w:PHOTO_W, h:PHOTO_H} };
   const toWorld = (b,lx,ly) => { const a=b.r*Math.PI/180, cx=b.w/2, cy=b.h/2, dx=lx-cx, dy=ly-cy; return {x:b.x+cx+dx*Math.cos(a)-dy*Math.sin(a), y:b.y+cy+dx*Math.sin(a)+dy*Math.cos(a)}; };
   function houseAt(x,y){
     for (let t=0;t<BUILDINGS.length;t++){ const b=BUILDINGS[t], a=-b.r*Math.PI/180, cx=b.x+b.w/2, cy=b.y+b.h/2, dx=x-cx, dy=y-cy;
@@ -23,40 +31,79 @@
     return 0;
   }
   const houseCenter = n => { const t=Math.floor((n-1)/2), b=BUILDINGS[t]; return toWorld(b, n%2 ? b.w/4 : b.w*.75, b.h/2); };
+  const houseCorners = n => { const t=Math.floor((n-1)/2), b=BUILDINGS[t], x0 = n%2 ? 0 : b.w/2; return [[x0,0],[x0+b.w/2,0],[x0+b.w/2,b.h],[x0,b.h]].map(([x,y])=>toWorld(b,x,y)); };
 
-  // ---- renkler / etiketler ----
-  const TT = {aldi:{l:'Bağlandı, internet aldı', s:'Aldı', c:'#2f9e62', ink:'#fff'}, cekildi:{l:'Kablosu çekildi, hat açılmadı', s:'Kablo çekildi', c:'#3d6fdc', ink:'#fff'},
-              bekliyor:{l:'Kablo bekliyor', s:'Bekliyor', c:'#f1c232', ink:'#2a3242'}, almadi:{l:'Almadı', s:'Almadı', c:'#1d2230', ink:'#fff'}, '':{l:'Belirtilmedi', s:'—', c:'#dfe4ec', ink:'#2a3242'}};
-  const PART = {no:['Katılmayacak','#1d2230','#fff'], backbone:['Sadece omurga','#d64545','#fff'], full:['Katıldı, ödedi','#2f9e62','#fff'], partial:['Katıldı, kısmi ödeme','#f1c232','#2a3242'], yes:['Katılacak','#3d6fdc','#fff'], pending:['Karar bekliyor','#dfe4ec','#2a3242']};
+  // ---------- uydu fotoğrafı eşlemesi ----------
+  // Fotoğrafta her binanın merkezi (ham piksel). Ev pinleri: tek numara solda, çift sağda. Yönetici "Evleri hizala" ile düzeltebilir.
+  const PHOTO_BLD = [[141,517],[141,401],[140,297],[140,192],[145,97],[218,148],[210,249],[208,355],[189,467],[245,523],[259,416],[268,302],[283,205],[290,96]];
+  const DEFAULT_PIN = n => { const [x,y] = PHOTO_BLD[Math.floor((n-1)/2)]; return [x + (n%2 ? -17 : 17), y]; };
+  let WARP = null, WARP_KEY = '';
+  function solve3(M, v){
+    const A = M.map((r,i)=>[...r, v[i]]);
+    for (let c=0;c<3;c++){ let p=c; for (let r=c+1;r<3;r++) if (Math.abs(A[r][c])>Math.abs(A[p][c])) p=r; [A[c],A[p]]=[A[p],A[c]];
+      for (let r=0;r<3;r++) if (r!==c){ const f=A[r][c]/A[c][c]; for (let k=c;k<4;k++) A[r][k]-=f*A[c][k]; } }
+    return [A[0][3]/A[0][0], A[1][3]/A[1][1], A[2][3]/A[2][2]];
+  }
+  function warp(){
+    const key = JSON.stringify(NET.calib||{});
+    if (WARP && WARP_KEY===key) return WARP;
+    const C = []; for (let n=1;n<=28;n++){ const p=houseCenter(n), q=(NET.calib&&NET.calib[n])||DEFAULT_PIN(n); C.push({p, q:{x:q[0]*PK, y:q[1]*PK}}); }
+    const M = [[0,0,0],[0,0,0],[0,0,0]], vx=[0,0,0], vy=[0,0,0];
+    C.forEach(({p,q})=>{ const r=[p.x,p.y,1]; for (let i=0;i<3;i++){ for (let j=0;j<3;j++) M[i][j]+=r[i]*r[j]; vx[i]+=r[i]*q.x; vy[i]+=r[i]*q.y; } });
+    const ax = solve3(M,vx), ay = solve3(M,vy);
+    const aff = p => ({x:ax[0]*p.x+ax[1]*p.y+ax[2], y:ay[0]*p.x+ay[1]*p.y+ay[2]});
+    const det = ax[0]*ay[1]-ax[1]*ay[0];
+    const affInv = q => { const X=q.x-ax[2], Y=q.y-ay[2]; return {x:(ay[1]*X-ax[1]*Y)/det, y:(-ay[0]*X+ax[0]*Y)/det}; };
+    C.forEach(c=>{ const a=aff(c.p); c.r={x:c.q.x-a.x, y:c.q.y-a.y}; });
+    const corr = p => { let sw=0, sx=0, sy=0; for (const c of C){ const d2=(p.x-c.p.x)**2+(p.y-c.p.y)**2, w=1/((d2+30)**1.6); sw+=w; sx+=w*c.r.x; sy+=w*c.r.y; } return {x:sx/sw, y:sy/sw}; };
+    const fwd = p => { const a=aff(p), c=corr(p); return {x:a.x+c.x, y:a.y+c.y}; };
+    const inv = q => { let p = affInv(q); for (let i=0;i<14;i++){ const c=corr(p); p = affInv({x:q.x-c.x, y:q.y-c.y}); } return p; };
+    WARP = {fwd, inv}; WARP_KEY = key; return WARP;
+  }
+
+  // ---------- renkler ----------
+  const TT = {acik:{l:'Bağlandı · kablo evine geliyor, satışa açık', s:'Bağlandı', c:'#2f9e62', ink:'#fff'},
+              kapali:{l:'Bağlantı yok · satışa kapalı', s:'Bağlantı yok', c:'#1d2230', ink:'#fff'}};
+  const LEGACY = {aldi:'acik', cekildi:'acik', bekliyor:'acik', almadi:'kapali'};
   const CABLE = {omurga:{l:'Omurga (ADSS)', c:'#d64545', w:5}, drop:{l:'Ev bağlantısı', c:'#315bce', w:3}, yeralti:{l:'Yer altı / boru', c:'#8a5a2b', w:3.5, dash:'9 6'}};
-  const NODE_NAME = {busk:'BUSK', pole:'Direk', splice:'Ek noktası', entry:'Site girişi'};
+  const NODE_NAME = {busk:'Direk + BUSK', pole:'Direk', splice:'Ek noktası', menhol:'Menhol', entry:'Giriş'};
+  const SOCKETS = 8;
 
-  const DEFAULT_NET = () => ({v:1, scale:8, nodes:[
+  const DEFAULT_NET = () => ({v:2, scale:8, nodes:[
     {id:'B1', type:'busk', x:800, y:72,   label:'BUSK-1', ports:{}},
     {id:'B2', type:'busk', x:800, y:358,  label:'BUSK-2', ports:{}},
     {id:'B3', type:'busk', x:800, y:644,  label:'BUSK-3', ports:{}},
     {id:'B4', type:'busk', x:800, y:1200, label:'BUSK-4', ports:{}},
     {id:'D5', type:'pole', x:800, y:930,  label:'Direk (22 önü)'},
     {id:'D6', type:'pole', x:668, y:1308, label:'Direk (20 altı)'},
-    {id:'G',  type:'entry',x:880, y:1352, label:'Site girişi (TT)'}
-  ], cables:[], houses:{}});
+    {id:'M1', type:'menhol', x:430, y:1504, label:'Site giriş menholü'}   // 1. binanın sol alt köşesinden 40 m sağ, 30 m aşağı
+  ], cables:[], houses:{}, calib:{}});
 
-  // ---- durum ----
-  let DATA = null, NET = DEFAULT_NET(), TOKEN = null, editing = false, dirty = false;
-  let mode = 'connect', ctype = 'drop', colorMode = 'tt', sel = null, draft = null, hover = null, hoverT = null;
-  let vb = {...FULL};
+  // ---------- durum ----------
+  let DATA = null, NET = DEFAULT_NET(), TOKEN = null, dirty = false, editing = false;
+  let view = store.get('yf_view') || 'plan', mode = 'connect', ctype = 'drop', sel = null, draft = null, hover = null, hoverT = null;
+  let vbs = {plan:{...FULL.plan}, photo:{...FULL.photo}};
   const hist = [], future = [];
   const svg = $('plan');
+  let photoData = null;
 
   const pubHouse = n => (DATA?.public?.houses?.[n]) || {};
-  const partKey = n => { const h=pubHouse(n), p=h.p||'pending'; return (p==='yes' && (h.pay==='full'||h.pay==='partial')) ? h.pay : p; };
   const hrec = n => NET.houses[n] || {};
-  const ttOf = n => hrec(n).tt || (pubHouse(n).p==='no' ? 'almadi' : '');
   const node = id => NET.nodes.find(d=>d.id===id);
   const pos = p => { if (p.ref && p.ref[0]!=='h'){ const d=node(p.ref); if (d) return {x:d.x, y:d.y}; } return {x:p.x, y:p.y}; };
+  const hasDrop = n => NET.cables.some(c=>c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n);
+  const ttSet = n => { const v = hrec(n).tt; return v ? (LEGACY[v]||v) : ''; };
+  const ttOf = n => ttSet(n) || (hasDrop(n) ? 'acik' : 'kapali');   // kablo bağlanan ev "bağlandı"; ödeme/katılım bilgisi kullanılmaz
+  const V = p => view==='photo' ? warp().fwd(p) : p;               // şema → ekran
+  const U = q => view==='photo' ? warp().inv(q) : q;               // ekran → şema
   const segLen = pts => { let s=0; for (let i=1;i<pts.length;i++){ const a=pos(pts[i-1]), b=pos(pts[i]); s+=Math.hypot(b.x-a.x,b.y-a.y); } return s/(NET.scale||8); };
   const uid = p => { let k=1; while (NET.nodes.some(d=>d.id===p+k) || NET.cables.some(c=>c.id===p+k)) k++; return p+k; };
+  const busks = () => NET.nodes.filter(d=>d.type==='busk');
+  const portsOf = d => (d && d.ports) || {};
+  const usedSockets = d => Object.values(portsOf(d)).filter(p=>p && (p.house || p.note)).length;
+  const fmtDate = iso => new Date(iso).toLocaleString('tr-TR',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
 
+  // ---------- türetilen bilgiler ----------
   function buskFrom(id){
     if (!id || id[0]==='h') return null;
     const seen = new Set([id]), q = [id];
@@ -69,13 +116,9 @@
     const ends=[c.pts[0], c.pts[c.pts.length-1]]; let house=0, other=null;
     for (const e of ends){ if (e.ref && e.ref[0]==='h') house = house || +e.ref.slice(1); else if (e.ref) other = other || e.ref; }
     const jumps = []; c.pts.slice(1,-1).forEach(p=>{ const q=pos(p), n=houseAt(q.x,q.y); if (n && n!==house && !jumps.includes(n)) jumps.push(n); });
-    const busk = buskFrom(other) || (other && node(other)?.type==='busk' ? node(other) : null);
-    return {house, other, busk, jumps, len:segLen(c.pts)};
+    return {house, other, busk: house ? buskFrom(other) : null, jumps, len:segLen(c.pts)};
   }
-  const SOCKETS = 8;
-  const portsOf = d => (d && d.ports) || {};
-  const usedSockets = d => Object.values(portsOf(d)).filter(p=>p && (p.house || p.note)).length;
-  function socketOf(n){ for (const d of NET.nodes){ if (d.type!=='busk') continue; for (const [k,p] of Object.entries(portsOf(d))) if (p && +p.house===n) return {busk:d, k:+k}; } return null; }
+  function socketOf(n){ for (const d of busks()) for (const [k,p] of Object.entries(portsOf(d))) if (p && +p.house===n) return {busk:d, k:+k}; return null; }
   function autoSocket(d, n){
     if (!d || d.type!=='busk' || !n) return 0; d.ports ||= {};
     const ex = Object.entries(d.ports).find(([k,p])=>p && +p.house===n); if (ex) return +ex[0];
@@ -85,394 +128,474 @@
   }
   function houseInfo(n){
     const cs = NET.cables.filter(c=>c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n).map(c=>({c, ...cableInfo(c)}));
-    const sk = socketOf(n);
-    const jumps = [...new Set(cs.flatMap(x=>x.jumps))], busk = cs.map(x=>x.busk).find(Boolean) || sk?.busk || null;
-    return {cables:cs, jumps, busk, socket: sk && (!busk || sk.busk.id===busk.id) ? sk.k : 0, len:cs.reduce((s,x)=>s+x.len,0)};
+    const sk = socketOf(n), jumps = [...new Set(cs.flatMap(x=>x.jumps))];
+    const busk = sk?.busk || cs.map(x=>x.busk).find(Boolean) || null;
+    return {cables:cs, jumps, busk, socket: sk ? sk.k : 0, len:cs.reduce((s,x)=>s+x.len,0)};
+  }
+  function buskHouses(d){ const s = []; for (let n=1;n<=28;n++){ if (houseInfo(n).busk?.id===d.id) s.push(n); } return s; }
+
+  // odak: seçili BUSK/ev/kabloyla ilgili olanlar öne çıkar, diğerleri soluklaşır
+  function focusSet(){
+    if (!sel) return null;
+    const H = new Set(), C = new Set(), N = new Set();
+    const addCable = c => { C.add(c.id); c.pts.forEach(p=>{ if (p.ref){ if (p.ref[0]==='h') H.add(+p.ref.slice(1)); else N.add(p.ref); } }); };
+    if (sel.kind==='node'){ const d=node(sel.id); if (!d) return null; N.add(d.id);
+      if (d.type==='busk') buskHouses(d).forEach(n=>{ H.add(n); NET.cables.forEach(c=>{ if (c.pts[0].ref==='h'+n || c.pts[c.pts.length-1].ref==='h'+n) addCable(c); }); });
+      NET.cables.forEach(c=>{ if (c.pts.some(p=>p.ref===d.id)) addCable(c); }); }
+    else if (sel.kind==='house'){ H.add(sel.n); const hi=houseInfo(sel.n); hi.cables.forEach(x=>addCable(x.c)); if (hi.busk) N.add(hi.busk.id); }
+    else if (sel.kind==='cable'){ const c=NET.cables.find(x=>x.id===sel.id); if (!c) return null; addCable(c); }
+    return {H, C, N};
   }
 
-  // ---- çizim ----
-  function roofPath(b){ return `M 8 5 L ${b.w-12} 0 L ${b.w} 14 L ${b.w-5} ${b.h-8} L ${b.w-18} ${b.h} L 0 ${b.h-4} Z`; }
-  function houseFill(n){ if (colorMode==='part'){ const p=PART[partKey(n)]; return [p[1],p[2]]; } const t=TT[ttOf(n)]; return [t.c,t.ink]; }
+  // ---------- çizim ----------
+  const roofPath = b => `M 8 5 L ${b.w-12} 0 L ${b.w} 14 L ${b.w-5} ${b.h-8} L ${b.w-18} ${b.h} L 0 ${b.h-4} Z`;
   function planSVG(forExport){
+    const P = view==='photo', FS = forExport ? null : focusSet();
+    const dimO = PAGE==='view' ? .16 : .3;
+    const op = (kind, key) => !FS ? 1 : (FS[kind].has(key) ? 1 : dimO);
     const selH = sel?.kind==='house' ? sel.n : 0, selC = sel?.kind==='cable' ? sel.id : null, selN = sel?.kind==='node' ? sel.id : null;
-    const F = 'font-family="Geist,Arial,Helvetica,sans-serif"';
-    let o = `<rect x="-3000" y="-3000" width="8000" height="8000" fill="#fbfaf6"/>`;
-    // yol ve giriş
-    o += `<path d="M 300 0 L 300 1330 M 520 0 L 520 1330 M 90 1330 L 940 1330" stroke="#ebe7de" stroke-width="26" fill="none" stroke-linecap="round"/>`;
-    o += `<path d="M 724 1330 L 940 1330" stroke="#e2dccf" stroke-width="30" fill="none"/><path d="M 760 0 L 760 1330" stroke="#f1eee7" stroke-width="18" fill="none"/>`;
-    o += `<text x="955" y="1374" text-anchor="end" font-size="13" font-weight="700" fill="#9a8f7a" ${F}>SİTE GİRİŞİ ➜</text>`;
-    // binalar
-    BUILDINGS.forEach((b,t)=>{
-      const L=t*2+1, R=t*2+2, f=roofPath(b), [fl,il]=houseFill(L), [fr,ir]=houseFill(R);
-      const half = (n,fill,pts) => `<polygon points="${pts}" fill="${fill}" stroke="#fff" stroke-width="3" ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>`;
-      const lab = (n,ink,x) => `<text x="${x}" y="${b.h/2+8}" text-anchor="middle" font-size="24" font-weight="800" fill="${ink}" ${F} pointer-events="none">${n}</text>`;
-      o += `<g transform="translate(${b.x} ${b.y}) rotate(${b.r} ${b.w/2} ${b.h/2})">
-        <path d="${f}" fill="#b7a28d" opacity=".35" transform="translate(4 5)"/>
-        <path d="${f}" fill="#c9b59e" stroke="#9a866f" stroke-width="2"/>
-        <clipPath id="rf${t}${forExport?'e':''}"><path d="${f}"/></clipPath>
-        <g clip-path="url(#rf${t}${forExport?'e':''})">${half(L,fl,`0,0 ${b.w/2},0 ${b.w/2},${b.h} 0,${b.h}`)}${half(R,fr,`${b.w/2},0 ${b.w},0 ${b.w},${b.h} ${b.w/2},${b.h}`)}</g>
-        <path d="M ${b.w/2} 4 L ${b.w/2} ${b.h-3}" stroke="#fff" stroke-width="3" pointer-events="none"/>
-        ${lab(L,il,b.w/4)}${lab(R,ir,b.w*.75)}
-        ${!forExport && (hoverT==='h'+L||hoverT==='h'+R) ? `<rect x="${hoverT==='h'+L?2:b.w/2+2}" y="2" width="${b.w/2-4}" height="${b.h-4}" fill="none" stroke="#2f9e62" stroke-width="4" stroke-dasharray="7 4" rx="4" pointer-events="none"/>` : ''}
-        ${selH===L||selH===R ? `<rect x="${selH===L?2:b.w/2+2}" y="2" width="${b.w/2-4}" height="${b.h-4}" fill="none" stroke="#ff8a00" stroke-width="4" rx="4" pointer-events="none"/>` : ''}
-        <text x="${b.w/2}" y="${b.h+19}" text-anchor="middle" font-size="11" font-weight="700" fill="#8b93a3" letter-spacing="1.5" ${F} pointer-events="none">${t+1}. BİNA</text>
-      </g>`;
-    });
-    // kablolar
+    let o = '';
+    if (P){
+      o += `<image href="${forExport ? photoData : PHOTO}" x="0" y="0" width="${PHOTO_W}" height="${PHOTO_H}" preserveAspectRatio="none"/>`;
+      o += `<rect x="0" y="0" width="${PHOTO_W}" height="${PHOTO_H}" fill="#0f172a" opacity="${FS?.18:.06}"/>`;
+      for (let n=1;n<=28;n++){
+        const cs = houseCorners(n).map(V), st = ttOf(n), t = TT[st], c = V(houseCenter(n)), on = op('H',n), s = n===selH, hv = hoverT==='h'+n;
+        o += `<g opacity="${on}"><polygon points="${cs.map(p=>`${R1(p.x)},${R1(p.y)}`).join(' ')}" fill="${t.c}" fill-opacity="${st==='acik'?.42:.38}" stroke="${s?'#ff8a00':hv?'#2f9e62':'#fff'}" stroke-width="${s||hv?4:1.5}" ${hv?'stroke-dasharray="7 4"':''} ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>
+          <g pointer-events="none"><rect x="${R1(c.x-15)}" y="${R1(c.y-12)}" width="30" height="24" rx="8" fill="${t.c}" stroke="#fff" stroke-width="2"/><text x="${R1(c.x)}" y="${R1(c.y+6)}" text-anchor="middle" font-size="16" font-weight="800" fill="${t.ink}" ${F}>${n}</text></g></g>`;
+      }
+    } else {
+      o += `<rect x="-3000" y="-3000" width="8000" height="8000" fill="#fbfaf6"/>`;
+      o += `<path d="M 300 0 L 300 1330 M 520 0 L 520 1330 M 760 0 L 760 1330" stroke="#efebe2" stroke-width="22" fill="none" stroke-linecap="round"/>`;
+      o += `<path d="M 60 1330 L 1010 1330" stroke="#e7e1d4" stroke-width="30" fill="none"/>`;
+      o += `<rect x="370" y="1345" width="120" height="220" fill="#ece6d9"/><text x="430" y="1395" text-anchor="middle" font-size="13" font-weight="800" fill="#a2967f" letter-spacing="2" ${F}>SİTE GİRİŞİ</text><text x="430" y="1413" text-anchor="middle" font-size="16" fill="#a2967f" ${F}>▲</text>`;
+      BUILDINGS.forEach((b,t)=>{
+        const L=t*2+1, R=t*2+2, f=roofPath(b), id=`rf${t}${forExport?'e':''}`;
+        const half = (n,pts) => `<polygon points="${pts}" fill="${TT[ttOf(n)].c}" stroke="#fff" stroke-width="3" ${forExport?'':`data-house="${n}"`} style="cursor:pointer"/>`;
+        const lab = (n,x) => `<text x="${x}" y="${b.h/2+9}" text-anchor="middle" font-size="26" font-weight="800" fill="${TT[ttOf(n)].ink}" ${F} pointer-events="none">${n}</text>`;
+        const ring = (n,col,dash) => (n===L||n===R) ? `<rect x="${n===L?3:b.w/2+3}" y="3" width="${b.w/2-6}" height="${b.h-6}" fill="none" stroke="${col}" stroke-width="4.5" rx="5" ${dash?'stroke-dasharray="7 4"':''} pointer-events="none"/>` : '';
+        o += `<g transform="translate(${b.x} ${b.y}) rotate(${b.r} ${b.w/2} ${b.h/2})">
+          <path d="${f}" fill="#b7a28d" opacity=".3" transform="translate(4 5)"/>
+          <clipPath id="${id}"><path d="${f}"/></clipPath>
+          <g clip-path="url(#${id})"><g opacity="${op('H',L)}">${half(L,`0,0 ${b.w/2},0 ${b.w/2},${b.h} 0,${b.h}`)}</g><g opacity="${op('H',R)}">${half(R,`${b.w/2},0 ${b.w},0 ${b.w},${b.h} ${b.w/2},${b.h}`)}</g></g>
+          <path d="${f}" fill="none" stroke="#9a866f" stroke-width="2" pointer-events="none"/>
+          <path d="M ${b.w/2} 4 L ${b.w/2} ${b.h-3}" stroke="#fff" stroke-width="3" pointer-events="none"/>
+          <g opacity="${op('H',L)}">${lab(L,b.w/4)}</g><g opacity="${op('H',R)}">${lab(R,b.w*.75)}</g>
+          ${!forExport && hoverT && hoverT[0]==='h' ? ring(+hoverT.slice(1),'#2f9e62',true) : ''}${selH ? ring(selH,'#ff8a00') : ''}
+          <text x="${b.w/2}" y="${b.h+19}" text-anchor="middle" font-size="11" font-weight="700" fill="#9aa1ad" letter-spacing="1.5" ${F} pointer-events="none">${t+1}. BİNA</text>
+        </g>`;
+      });
+    }
     const drawCable = (c, isDraft) => {
-      const st = CABLE[c.type] || CABLE.drop, P = c.pts.map(pos); if (P.length<2) return '';
-      const d = 'M ' + P.map(p=>`${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' L ');
-      const on = c.id===selC;
-      let s = '';
+      const st = CABLE[c.type] || CABLE.drop, Pts = c.pts.map(p=>V(pos(p))); if (Pts.length<2) return '';
+      const d = 'M ' + Pts.map(p=>`${R1(p.x)} ${R1(p.y)}`).join(' L ');
+      const on = c.id===selC, o1 = isDraft ? 1 : op('C', c.id);
+      let s = `<g opacity="${o1}">`;
       if (!forExport && !isDraft) s += `<path d="${d}" stroke="transparent" stroke-width="18" fill="none" data-cable="${c.id}" style="cursor:pointer"/>`;
-      if (on) s += `<path d="${d}" stroke="#ff8a00" stroke-width="${st.w+7}" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity=".45" pointer-events="none"/>`;
-      s += `<path d="${d}" stroke="#fff" stroke-width="${st.w+3}" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity=".9" pointer-events="none"/>`;
-      s += `<path d="${d}" stroke="${st.c}" stroke-width="${st.w}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${st.dash?`stroke-dasharray="${st.dash}"`:''} ${isDraft?'opacity=".8"':''} pointer-events="none"/>`;
-      // uçlar
-      [P[0], P[P.length-1]].forEach((p,i)=>{ const r=c.pts[i?c.pts.length-1:0].ref; if (!r || r[0]==='h') s += `<circle cx="${p.x}" cy="${p.y}" r="${r?5:3.5}" fill="${st.c}" stroke="#fff" stroke-width="2" pointer-events="none"/>`; });
+      if (on) s += `<path d="${d}" stroke="#ff8a00" stroke-width="${st.w+8}" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity=".45" pointer-events="none"/>`;
+      s += `<path d="${d}" stroke="#fff" stroke-width="${st.w+3.5}" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity=".92" pointer-events="none"/>`;
+      s += `<path d="${d}" stroke="${st.c}" stroke-width="${st.w}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${st.dash?`stroke-dasharray="${st.dash}"`:''} pointer-events="none"/>`;
+      [0, c.pts.length-1].forEach(i=>{ const r=c.pts[i].ref, p=Pts[i]; if (!r || r[0]==='h') s += `<circle cx="${R1(p.x)}" cy="${R1(p.y)}" r="${r?5.5:3.5}" fill="${st.c}" stroke="#fff" stroke-width="2" pointer-events="none"/>`; });
       if (!isDraft){
         const info = cableInfo(c);
-        c.pts.slice(1,-1).forEach(p=>{ const q=pos(p), n=houseAt(q.x,q.y); if (n && n!==info.house) s += `<g pointer-events="none"><circle cx="${q.x}" cy="${q.y}" r="11" fill="#ff8a00" stroke="#fff" stroke-width="2.5"/><text x="${q.x}" y="${q.y+5}" text-anchor="middle" font-size="14" font-weight="900" fill="#fff" ${F}>⤴</text></g>`; });
-        if (on){ const m = P[Math.floor((P.length-1)/2)], m2 = P[Math.floor((P.length-1)/2)+1] || m;
-          s += `<g pointer-events="none"><rect x="${(m.x+m2.x)/2-28}" y="${(m.y+m2.y)/2-24}" width="56" height="18" rx="9" fill="#172033"/><text x="${(m.x+m2.x)/2}" y="${(m.y+m2.y)/2-11}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" ${F}>~${Math.round(info.len)} m</text></g>`;
-          if (editing && !forExport) c.pts.forEach((p,i)=>{ const q=pos(p); const fixed = p.ref && p.ref[0]!=='h';
-            s += `<circle cx="${q.x}" cy="${q.y}" r="${fixed?6:8}" fill="${fixed?'#fff':'#ff8a00'}" stroke="#172033" stroke-width="2" ${fixed?'pointer-events="none"':`data-handle="${c.id}:${i}" style="cursor:move"`}/>`; });
+        c.pts.slice(1,-1).forEach(p=>{ const q0=pos(p), n=houseAt(q0.x,q0.y); if (n && n!==info.house){ const q=V(q0); s += `<g pointer-events="none"><circle cx="${R1(q.x)}" cy="${R1(q.y)}" r="12" fill="#f08c00" stroke="#fff" stroke-width="2.5"/><path d="M ${R1(q.x-5)} ${R1(q.y+3)} Q ${R1(q.x)} ${R1(q.y-8)} ${R1(q.x+5)} ${R1(q.y+3)}" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/></g>`; } });
+        if (on && !forExport){ const k=Math.floor((Pts.length-1)/2), a=Pts[k], b=Pts[k+1]||a, mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+          s += `<g pointer-events="none"><rect x="${R1(mx-30)}" y="${R1(my-27)}" width="60" height="20" rx="10" fill="#0f172a"/><text x="${R1(mx)}" y="${R1(my-13)}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff" ${F}>~${Math.round(info.len)} m</text></g>`;
+          if (editing && (mode==='move'||mode==='connect')) c.pts.forEach((p,i)=>{ const q=Pts[i], fixed = p.ref && p.ref[0]!=='h';
+            if (!fixed) s += `<circle cx="${R1(q.x)}" cy="${R1(q.y)}" r="8" fill="#ff8a00" stroke="#0f172a" stroke-width="2" data-handle="${c.id}:${i}" style="cursor:move"/>`; });
         }
       }
-      return s;
+      return s + '</g>';
     };
     const order = {yeralti:0, drop:1, omurga:2};
     [...NET.cables].sort((a,b)=>(order[a.type]??1)-(order[b.type]??1)).forEach(c=>{ o += drawCable(c,false); });
     if (draft && !forExport){
       const pts = hover ? [...draft.pts, hover] : draft.pts;
       o += drawCable({type:draft.type, pts}, true);
-      draft.pts.forEach(p=>{ const q=pos(p); o += `<circle cx="${q.x}" cy="${q.y}" r="5" fill="#fff" stroke="#172033" stroke-width="2" pointer-events="none"/>`; });
+      draft.pts.forEach(p=>{ const q=V(pos(p)); o += `<circle cx="${R1(q.x)}" cy="${R1(q.y)}" r="5" fill="#fff" stroke="#0f172a" stroke-width="2" pointer-events="none"/>`; });
     }
-    // düğümler
     NET.nodes.forEach(d=>{
-      const on = d.id===selN, attr = forExport ? '' : `data-node="${d.id}" style="cursor:${editing&&mode==='move'?'move':editing&&mode==='connect'?'crosshair':'pointer'}"`;
-      let s = '';
-      if (!forExport && hoverT===d.id) s += `<circle cx="${d.x}" cy="${d.y}" r="26" fill="none" stroke="#2f9e62" stroke-width="4" stroke-dasharray="6 4"/>`;
-      if (on) s += `<circle cx="${d.x}" cy="${d.y}" r="22" fill="#ff8a00" opacity=".3"/>`;
+      const q = V(d), x = R1(q.x), y = R1(q.y), on = d.id===selN, o1 = op('N', d.id);
+      const attr = forExport ? '' : `data-node="${d.id}" style="cursor:${editing&&mode==='move'?'move':editing&&mode==='connect'?'crosshair':'pointer'}"`;
+      let s = `<g opacity="${o1}">`;
+      if (!forExport && hoverT===d.id) s += `<circle cx="${x}" cy="${y}" r="28" fill="none" stroke="#2f9e62" stroke-width="4" stroke-dasharray="6 4"/>`;
+      if (on) s += `<circle cx="${x}" cy="${y}" r="28" fill="#ff8a00" opacity=".28"/>`;
+      const lbl = (tx, ty, txt, size, col) => (P ? `<text x="${tx}" y="${ty}" font-size="${size}" font-weight="800" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" ${F} pointer-events="none">${esc(txt)}</text>` : '')
+        + `<text x="${tx}" y="${ty}" font-size="${size}" font-weight="800" fill="${col}" ${F} pointer-events="none">${esc(txt)}</text>`;
       if (d.type==='busk'){
-        s += `<circle cx="${d.x}" cy="${d.y}" r="8" fill="#6b7280" stroke="#fff" stroke-width="2"/>`;
-        s += `<g ${attr}><rect x="${d.x-24}" y="${d.y-19}" width="48" height="38" rx="8" fill="#0f766e" stroke="#fff" stroke-width="3"/><text x="${d.x}" y="${d.y+7}" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" ${F}>${esc(d.label.replace(/^BUSK-?/i,'B'))}</text></g>`;
-        s += `<text x="${d.x+30}" y="${d.y-2}" font-size="20" font-weight="800" fill="#0f766e" ${F} pointer-events="none">${esc(d.label)}</text>`;
-        s += `<g pointer-events="none">${Array.from({length:SOCKETS},(_,i)=>{ const u = portsOf(d)[i+1]; const used = u && (u.house||u.note); return `<rect x="${d.x+30+i*11}" y="${d.y+6}" width="8.5" height="11" rx="2" fill="${used?'#0f766e':'#fff'}" stroke="#0f766e" stroke-width="1.2"/>`; }).join('')}<text x="${d.x+30+SOCKETS*11+4}" y="${d.y+16}" font-size="13" font-weight="700" fill="#5b6b7f" ${F}>${usedSockets(d)}/${SOCKETS}</text></g>`;
+        s += `<circle cx="${x}" cy="${y}" r="9" fill="#6b7280" stroke="#fff" stroke-width="2.5"/>`;
+        s += `<g ${attr}><rect x="${x-24}" y="${y-19}" width="48" height="38" rx="8" fill="#0f766e" stroke="#fff" stroke-width="3"/><text x="${x}" y="${y+7}" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" ${F}>${esc(d.label.replace(/^BUSK-?/i,'B'))}</text></g>`;
+        s += lbl(x+31, y-3, d.label, 19, '#0f766e');
+        s += `<g pointer-events="none">${P?`<rect x="${x+28}" y="${y+3}" width="${SOCKETS*11+40}" height="17" rx="5" fill="#fff" opacity=".9"/>`:''}${Array.from({length:SOCKETS},(_,i)=>{ const u = portsOf(d)[i+1]; const f = u && (u.house||u.note); return `<rect x="${x+31+i*11}" y="${y+6}" width="8.5" height="11" rx="2" fill="${f?'#0f766e':'#fff'}" stroke="#0f766e" stroke-width="1.3"/>`; }).join('')}<text x="${x+31+SOCKETS*11+3}" y="${y+16}" font-size="12.5" font-weight="700" fill="#475569" ${F}>${usedSockets(d)}/${SOCKETS}</text></g>`;
       } else if (d.type==='pole'){
-        s += `<g ${attr}><circle cx="${d.x}" cy="${d.y}" r="11" fill="#6b7280" stroke="#fff" stroke-width="3"/><circle cx="${d.x}" cy="${d.y}" r="3.5" fill="#fff"/></g>`;
-        s += `<text x="${d.x+17}" y="${d.y+6}" font-size="16" font-weight="700" fill="#4b5563" ${F} pointer-events="none">${esc(d.label)}</text>`;
-      } else if (d.type==='entry'){
-        s += `<g ${attr}><rect x="${d.x-13}" y="${d.y-13}" width="26" height="26" rx="4" transform="rotate(45 ${d.x} ${d.y})" fill="#7c3aed" stroke="#fff" stroke-width="2.5"/><text x="${d.x}" y="${d.y+4}" text-anchor="middle" font-size="10" font-weight="800" fill="#fff" ${F}>TT</text></g>`;
-        s += `<text x="${d.x-20}" y="${d.y-20}" text-anchor="end" font-size="16" font-weight="700" fill="#7c3aed" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<g ${attr}><circle cx="${x}" cy="${y}" r="11" fill="#6b7280" stroke="#fff" stroke-width="3"/><circle cx="${x}" cy="${y}" r="3.5" fill="#fff"/></g>`;
+        s += lbl(x+17, y+6, d.label, 15, '#374151');
+      } else if (d.type==='menhol' || d.type==='entry'){
+        s += `<g ${attr}><circle cx="${x}" cy="${y}" r="17" fill="#7c3aed" stroke="#fff" stroke-width="3"/><circle cx="${x}" cy="${y}" r="9" fill="none" stroke="#fff" stroke-width="2"/><path d="M ${x-9} ${y} L ${x+9} ${y} M ${x} ${y-9} L ${x} ${y+9}" stroke="#fff" stroke-width="1.6"/></g>`;
+        s += lbl(x+24, y+6, d.label, 16, '#6d28d9');
       } else {
-        s += `<g ${attr}><circle cx="${d.x}" cy="${d.y}" r="7" fill="#fff" stroke="#0f766e" stroke-width="3"/></g>`;
-        s += `<text x="${d.x+11}" y="${d.y+4}" font-size="10.5" font-weight="700" fill="#0f766e" ${F} pointer-events="none">${esc(d.label)}</text>`;
+        s += `<g ${attr}><circle cx="${x}" cy="${y}" r="8" fill="#fff" stroke="#0f766e" stroke-width="3.5"/></g>`;
+        s += lbl(x+13, y+5, d.label, 13, '#0f766e');
       }
-      o += s;
+      o += s + '</g>';
     });
+    if (!forExport && editing && P && mode==='calib'){
+      for (let n=1;n<=28;n++){ const q=(NET.calib&&NET.calib[n])||DEFAULT_PIN(n), x=R1(q[0]*PK), y=R1(q[1]*PK), moved = !!(NET.calib&&NET.calib[n]);
+        o += `<g data-pin="${n}" style="cursor:move"><circle cx="${x}" cy="${y}" r="16" fill="${moved?'#f08c00':'#0f172a'}" stroke="#fff" stroke-width="3"/><text x="${x}" y="${y+5.5}" text-anchor="middle" font-size="14" font-weight="800" fill="#fff" ${F} pointer-events="none">${n}</text></g>`; }
+    }
     return o;
   }
+  function drawSvg(){ const vb = vbs[view]; svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); svg.innerHTML = planSVG(false); }
   function render(){
-    svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
-    svg.innerHTML = planSVG(false);
-    svg.className.baseVal = (mode==='draw'||mode==='connect') && editing ? 'draw' : (['pole','busk','splice'].includes(mode) ? 'place' : '');
-    renderPanel(); renderHint(); renderTools(); sizeCanvas();
+    drawSvg();
+    svg.classList.toggle('cross', editing && (mode==='draw' || mode==='connect'));
+    svg.classList.toggle('place', editing && ['pole','busk','splice','menhol'].includes(mode));
+    document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on', b.dataset.view===view));
+    renderSide(); renderLegend(); renderTop();
+    if (PAGE==='edit'){ renderHint(); renderTools(); }
   }
 
-  // ---- yan panel ----
-  function legendHTML(){
-    const hs = colorMode==='tt' ? Object.entries(TT).map(([k,v])=>`<span><i style="background:${v.c}"></i>${v.l}</span>`)
-      : Object.values(PART).map(v=>`<span><i style="background:${v[1]}"></i>${v[0]}</span>`);
-    return hs.join('') + `<span><i class="line" style="background:#d64545"></i>Omurga kablo</span><span><i class="line" style="background:#315bce"></i>Ev bağlantısı</span>
-      <span><i class="dash"></i>Yer altı / boru</span><span><i style="background:#ff8a00;border-radius:50%;width:12px"></i>Çatıdan atlama</span>
-      <span><i style="background:#0f766e"></i>BUSK (direkte)</span><span><i style="background:#6b7280;border-radius:50%;width:12px"></i>Galvaniz direk</span>
-      <span><i style="background:#7c3aed;transform:rotate(45deg);width:11px;height:11px"></i>TT giriş</span>`;
+  // ---------- yan panel ----------
+  function renderLegend(){
+    $('legend').innerHTML = Object.values(TT).map(v=>`<span style="grid-column:span 2"><i style="background:${v.c}"></i>${v.l}</span>`).join('')
+      + `<span><i class="ln" style="background:#d64545"></i>Omurga kablo</span><span><i class="ln" style="background:#315bce"></i>Ev bağlantısı</span>
+      <span><i class="dash"></i>Yer altı / boru</span><span><i class="dot" style="background:#f08c00"></i>Çatıdan atlama</span>
+      <span><i style="background:#0f766e"></i>Direk + BUSK</span><span><i class="dot" style="background:#6b7280"></i>Galvaniz direk</span>
+      <span><i class="dot" style="background:#7c3aed"></i>Menhol</span>`;
   }
-  function renderPanel(){
-    const c = {aldi:0, cekildi:0, bekliyor:0, almadi:0}; let jumps=0;
-    for (let n=1;n<=28;n++){ const t=ttOf(n); if (t in c) c[t]++; }
-    NET.cables.forEach(x=>{ jumps += cableInfo(x).jumps.length; });
-    const total = NET.cables.reduce((s,x)=>s+segLen(x.pts),0), om = NET.cables.filter(x=>x.type==='omurga').reduce((s,x)=>s+segLen(x.pts),0);
-    $('stats').innerHTML = `<div class="stat"><b style="color:#2f9e62">${c.aldi}</b><small>İnternet aldı</small></div><div class="stat"><b style="color:#3d6fdc">${c.cekildi+c.bekliyor}</b><small>Kablo / hat bekliyor</small></div>
-      <div class="stat"><b>${c.almadi}</b><small>Almadı</small></div><div class="stat"><b style="color:#a35a00">${jumps}</b><small>Çatı atlama</small></div>
-      <div class="stat" style="grid-column:span 2"><b>~${Math.round(total)} m</b><small>Toplam çizilen kablo</small></div><div class="stat" style="grid-column:span 2"><b style="color:#d64545">~${Math.round(om)} m</b><small>Omurga</small></div>`;
-    $('legend').innerHTML = legendHTML();
-    $('connBody').innerHTML = Array.from({length:28},(_,i)=>i+1).map(n=>{
-      const hi = houseInfo(n), t = TT[ttOf(n)], implied = !hrec(n).tt && ttOf(n)==='almadi';
-      return `<tr data-row="${n}" class="${sel?.kind==='house'&&sel.n===n?'sel':''}"><td><b>${n}</b></td><td><span class="dot" style="background:${t.c}"></span>${t.s}${implied?' <span class="muted-s">(katılmadı)</span>':''}</td>
-        <td>${hi.busk?esc(hi.busk.label):'<span class="muted-s">—</span>'}${hi.socket?` <span class="chip">S${hi.socket}</span>`:''}</td>
-        <td>${hi.jumps.length?hi.jumps.map(j=>`<span class="chip jump">${j}</span>`).join(''):'<span class="muted-s">—</span>'}</td><td>${hi.len?`~${Math.round(hi.len)} m`:'<span class="muted-s">—</span>'}</td></tr>`;
+  function renderTop(){
+    if (!$('kpis')) return;
+    let open=0, jumps=0; for (let n=1;n<=28;n++) if (ttOf(n)==='acik') open++;
+    NET.cables.forEach(c=>{ jumps += cableInfo(c).jumps.length; });
+    const B = busks(), used = B.reduce((s,d)=>s+usedSockets(d),0), cap = B.length*SOCKETS, total = NET.cables.reduce((s,c)=>s+segLen(c.pts),0);
+    $('kpis').innerHTML = `<div class="kpi"><b style="color:#2f9e62">${open}<span style="font-size:14px;color:#98a2b3"> / 28</span></b><small>Bağlanan ev</small><div class="bar"><i style="width:${open/28*100}%;background:#2f9e62"></i></div></div>
+      <div class="kpi"><b>${28-open}</b><small>Bağlantısı olmayan ev</small><div class="bar"><i style="width:${(28-open)/28*100}%;background:#1d2230"></i></div></div>
+      <div class="kpi"><b style="color:#0f766e">${used}<span style="font-size:14px;color:#98a2b3"> / ${cap}</span></b><small>Dolu soket · ${B.length} BUSK</small><div class="bar"><i style="width:${cap?used/cap*100:0}%;background:#0f766e"></i></div></div>
+      <div class="kpi"><b>~${Math.round(total)} m</b><small>Kablo · ${jumps} çatı atlama</small><div class="bar"><i style="width:100%;background:#e4e8ef"></i></div></div>`;
+  }
+  function portTile(d, k){
+    const u = portsOf(d)[k] || {}, n = +u.house || 0, t = n ? TT[ttOf(n)] : null, hl = sel?.kind==='house' && sel.n===n;
+    if (!n && !u.note) return `<div class="port empty"><span class="pn">${k}</span><b>Boş</b></div>`;
+    return `<div class="port ${hl?'hl':''}" style="${t?`border-left-color:${t.c}`:''}" ${n?`data-pick="${n}"`:''}><span class="pn">${k}</span><b>${n?'Kapı '+n:esc(u.note)}</b><small>${n ? (u.note ? esc(u.note) : t.s) : '&nbsp;'}</small></div>`;
+  }
+  function buskCard(d){
+    const used = usedSockets(d), hs = buskHouses(d), on = sel?.kind==='node' && sel.id===d.id;
+    return `<article class="busk ${on?'on':''}" data-busk="${d.id}"><div class="busk-h"><span class="bx">${esc(d.label.replace(/^BUSK-?/i,'B'))}</span><span><b>${esc(d.label)}</b><small>Direk üstünde · ${hs.length} ev bağlı</small></span><span class="cnt"><strong>${used}/${SOCKETS}</strong>soket dolu</span></div>
+      <div class="ports">${Array.from({length:SOCKETS},(_,i)=>portTile(d,i+1)).join('')}</div></article>`;
+  }
+  function renderSide(){
+    $('buskCards').innerHTML = busks().map(buskCard).join('') || '<p class="note">Henüz BUSK yok.</p>';
+    const B = busks(); $('buskSum').textContent = `${B.length} kutu · ${B.reduce((s,d)=>s+usedSockets(d),0)}/${B.length*SOCKETS} soket`;
+    $('houseRows').innerHTML = Array.from({length:28},(_,i)=>i+1).map(n=>{
+      const hi = houseInfo(n), t = TT[ttOf(n)];
+      return `<tr data-pick="${n}" class="${sel?.kind==='house'&&sel.n===n?'on':''}"><td><b>${n}</b></td><td><span class="dot" style="background:${t.c}"></span>${t.s}</td>
+        <td>${hi.busk?`${esc(hi.busk.label)}${hi.socket?` <span class="tag teal">S${hi.socket}</span>`:''}`:'<span class="muted">—</span>'}</td>
+        <td>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">${j}</span>`).join(''):'<span class="muted">—</span>'}</td><td>${hi.len?`~${Math.round(hi.len)} m`:'<span class="muted">—</span>'}</td></tr>`;
     }).join('');
-    const card = $('selCard');
-    if (!sel){ card.hidden = true; return; }
-    card.hidden = false; const dis = editing ? '' : 'disabled';
+    renderDetail();
+  }
+  function renderDetail(){
+    const box = $('detail'); if (!sel){ box.innerHTML = PAGE==='edit' ? guideHTML() : ''; return; }
     if (sel.kind==='house'){
-      const n = sel.n, hi = houseInfo(n), r = hrec(n), pk = PART[partKey(n)];
-      card.innerHTML = `<button class="close-x" data-close>×</button><h2>Kapı No ${n}</h2><p class="sub">${pk[0]}</p>
-        <div class="field"><span>Türk Telekom durumu</span><select id="fTT" ${dis}>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${(r.tt||'')===k?'selected':''}>${v.l}</option>`).join('')}</select></div>
-        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'— (kablo çizilmedi)'}</dd><dt>Soket</dt><dd>${hi.socket?`${hi.socket}. soket`:hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&!hi.socket&&hi.busk.type==='busk'?` <button class="btn" style="padding:4px 9px" data-act="autoSock">Boş sokete ata</button>`:''}</dd><dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m · ${hi.cables.length} parça`:'—'}</dd>
-        <dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="chip jump">⤴ Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd></dl>
-        <div class="field"><span>Not (TT ekibi için)</span><textarea id="fNote" ${dis} placeholder="ör. Kablo mutfak penceresinden giriyor">${esc(r.note||'')}</textarea></div>
-        ${editing?`<p class="sub" style="margin-top:12px">Kablo çekmek için planda bu evi basılı tut ve BUSK'a sürükleyip bırak.</p><div class="btnrow"><button class="btn" data-act="drawFrom">✏️ Noktalı çiz (çatı atlamalı)</button></div>`:''}`;
+      const n = sel.n, hi = houseInfo(n), r = hrec(n), t = TT[ttOf(n)];
+      box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>Kapı No ${n}</h2>
+        <p class="sub" style="margin-top:8px"><span class="pill" style="background:${t.c};color:${t.ink}">${t.l}</span></p>
+        ${editing?`<div class="field"><span>Durum</span><select id="fTT"><option value="" ${!ttSet(n)?'selected':''}>Otomatik (kabloya göre) — şu an: ${TT[hasDrop(n)?'acik':'kapali'].s}</option>${Object.entries(TT).map(([k,v])=>`<option value="${k}" ${ttSet(n)===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
+        <dl class="kv"><dt>BUSK</dt><dd>${hi.busk?esc(hi.busk.label):'—'}</dd><dt>Soket</dt><dd>${hi.socket?`${hi.socket}. soket`:hi.busk?'Atanmadı':'—'}${editing&&hi.busk&&!hi.socket?` <button class="kbtn sm" data-act="autoSock">Boş sokete ata</button>`:''}</dd>
+        <dt>Kablo</dt><dd>${hi.len?`~${Math.round(hi.len)} m`:'—'}</dd><dt>Çatı atlama</dt><dd>${hi.jumps.length?hi.jumps.map(j=>`<span class="tag jump">Kapı ${j} çatısı</span>`).join(''):'Yok'}</dd>
+        ${!editing&&r.note?`<dt>Not</dt><dd>${esc(r.note)}</dd>`:''}</dl>
+        ${editing?`<div class="field"><span>Not (TT ekibi görür)</span><textarea id="fNote" placeholder="ör. Kablo mutfak penceresinden giriyor">${esc(r.note||'')}</textarea></div>
+        <p class="note">Kablo çekmek için planda bu evi basılı tut ve bir BUSK'ın üstüne bırak.</p><div class="btnrow"><button class="kbtn sm" data-act="drawFrom">✏️ Noktalı çiz (çatı atlamalı)</button></div>`:''}</section>`;
     } else if (sel.kind==='cable'){
-      const c = NET.cables.find(x=>x.id===sel.id); if (!c){ sel=null; card.hidden=true; return; }
+      const c = NET.cables.find(x=>x.id===sel.id); if (!c){ sel=null; return renderDetail(); }
       const info = cableInfo(c), name = p => p.ref ? (p.ref[0]==='h' ? 'Kapı '+p.ref.slice(1) : esc(node(p.ref)?.label||p.ref)) : 'Serbest nokta';
-      card.innerHTML = `<button class="close-x" data-close>×</button><h2>${CABLE[c.type].l}</h2><p class="sub">${name(c.pts[0])} → ${name(c.pts[c.pts.length-1])}</p>
-        <div class="field"><span>Kablo türü</span><select id="fType" ${dis}>${Object.entries(CABLE).map(([k,v])=>`<option value="${k}" ${c.type===k?'selected':''}>${v.l}</option>`).join('')}</select></div>
+      box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>${CABLE[c.type].l}</h2><p class="sub">${name(c.pts[0])} → ${name(c.pts[c.pts.length-1])}</p>
+        ${editing?`<div class="field"><span>Kablo türü</span><select id="fType">${Object.entries(CABLE).map(([k,v])=>`<option value="${k}" ${c.type===k?'selected':''}>${v.l}</option>`).join('')}</select></div>`:''}
         <dl class="kv"><dt>Uzunluk</dt><dd>~${Math.round(info.len)} m</dd><dt>Ev</dt><dd>${info.house?'Kapı '+info.house:'—'}</dd><dt>BUSK</dt><dd>${info.busk?esc(info.busk.label):'—'}</dd>
-        <dt>Çatı atlama</dt><dd>${info.jumps.length?info.jumps.map(j=>`<span class="chip jump">⤴ Kapı ${j}</span>`).join(''):'Yok'}</dd></dl>
-        <div class="field"><span>Not</span><textarea id="fCNote" ${dis}>${esc(c.note||'')}</textarea></div>
-        ${editing?`<p class="sub" style="margin-top:10px">Turuncu noktaları sürükleyerek yolu düzelt. Noktaya çift tıkla: siler. Kablonun üstüne çift tıkla: yeni nokta ekler.</p><div class="btnrow"><button class="btn danger" data-act="delCable">Kabloyu sil</button></div>`:''}`;
+        <dt>Çatı atlama</dt><dd>${info.jumps.length?info.jumps.map(j=>`<span class="tag jump">Kapı ${j}</span>`).join(''):'Yok'}</dd>${!editing&&c.note?`<dt>Not</dt><dd>${esc(c.note)}</dd>`:''}</dl>
+        ${editing?`<div class="field"><span>Not</span><textarea id="fCNote">${esc(c.note||'')}</textarea></div>
+        <p class="note"><b>Çatı atlama:</b> kablonun üstüne çift tıkla, çıkan turuncu noktayı atlanan evin çatısına sürükle. Noktaya çift tıklarsan silinir.</p>
+        <div class="btnrow"><button class="kbtn sm danger" data-act="delCable">Kabloyu sil</button></div>`:''}</section>`;
     } else if (sel.kind==='node'){
-      const d = node(sel.id); if (!d){ sel=null; card.hidden=true; return; }
-      const conn = NET.cables.filter(c=>c.pts.some(p=>p.ref===d.id));
-      const houses = d.type==='busk' ? Array.from({length:28},(_,i)=>i+1).filter(n=>houseInfo(n).busk?.id===d.id) : [];
-      card.innerHTML = `<button class="close-x" data-close>×</button><h2>${esc(d.label)}</h2><p class="sub">${NODE_NAME[d.type]}${d.type==='busk'?' · direk üstünde':''}</p>
-        <div class="field"><span>Adı</span><input id="fLabel" value="${esc(d.label)}" ${dis}></div>
-        <dl class="kv"><dt>Bağlı kablo</dt><dd>${conn.length}</dd>${d.type==='busk'?`<dt>Bağlı evler</dt><dd>${houses.length?houses.map(n=>`<span class="chip">Kapı ${n}</span>`).join(''):'—'}</dd>`:''}</dl>
-        ${d.type==='busk'?socketHTML(d, houses):''}
-        ${editing?`<div class="btnrow"><button class="btn primary-s" data-act="drawFromNode">✏️ Buradan kablo çiz</button><button class="btn danger" data-act="delNode">Sil</button></div>`:''}`;
+      const d = node(sel.id); if (!d){ sel=null; return renderDetail(); }
+      const conn = NET.cables.filter(c=>c.pts.some(p=>p.ref===d.id)).length;
+      box.innerHTML = `<section class="card"><button class="x" data-close>×</button><h2>${esc(d.label)}</h2><p class="sub">${NODE_NAME[d.type]||''} · ${conn} kablo bağlı</p>
+        ${editing?`<div class="field"><span>Adı</span><input id="fLabel" value="${esc(d.label)}"></div>`:''}
+        ${d.type==='busk'?(editing?socketEditor(d):`<p class="note">Soketler aşağıdaki BUSK kartında.</p>`):''}
+        ${editing?`<div class="btnrow">${d.type==='pole'?`<button class="kbtn sm primary" data-act="addBusk">🟩 Bu direğe BUSK tak</button>`:''}${d.type==='busk'?`<button class="kbtn sm" data-act="rmBusk">BUSK'ı çıkar (direk kalsın)</button>`:''}<button class="kbtn sm" data-act="drawFromNode">✏️ Buradan çiz</button><button class="kbtn sm danger" data-act="delNode">Sil</button></div>`:''}</section>`;
     }
   }
-  function socketHTML(d, houses){
-    const P = portsOf(d), dis = editing ? '' : 'disabled', taken = n => { const s = socketOf(n); return s && !(s.busk.id===d.id) ? s.busk.label : ''; };
-    const opts = cur => `<option value="">Boş</option>` + Array.from({length:28},(_,i)=>i+1).map(n=>{ const t = taken(n), inB = houses.includes(n);
-      return `<option value="${n}" ${+cur===n?'selected':''}>Kapı ${n}${inB?' ●':''}${t?` (${esc(t)})`:''}</option>`; }).join('');
-    return `<h3>SOKETLER · ${usedSockets(d)}/${SOCKETS} DOLU</h3>
-      <div class="sockets">${Array.from({length:SOCKETS},(_,i)=>{ const k=i+1, u=P[k]||{}, used = u.house||u.note;
-        return `<div class="sock ${used?'used':''}"><span class="sn">${k}</span><select data-sock="${k}" ${dis}>${opts(u.house)}</select><input data-socknote="${k}" value="${esc(u.note||'')}" placeholder="Adres / not" ${dis}></div>`; }).join('')}</div>
-      <p class="sub" style="margin-top:8px">● işaretli evler bu BUSK'a kabloyla bağlı. Ev bir BUSK'a sürüklenince ilk boş sokete kendiliğinden yazılır.</p>`;
+  function guideHTML(){
+    return `<section class="card"><h2>Nasıl çalışır?</h2><p class="sub">Önce yerleri koy, sonra evleri bağla, en son <b>Kaydet</b>.</p>
+      <dl class="kv" style="grid-template-columns:22px 1fr">
+      <dt>1</dt><dd style="font-weight:500"><b>Direk koy</b> ya da <b>Direk + BUSK</b> seçip plana ya da uydu fotoğrafına dokun. Var olanları <b>Taşı</b> ile sürükle.</dd>
+      <dt>2</dt><dd style="font-weight:500"><b>Sürükle bağla</b>: evi basılı tut, BUSK'ın üstüne bırak. Ev ilk boş sokete yazılır.</dd>
+      <dt>3</dt><dd style="font-weight:500">Omurga: soldan <b>Omurga</b>'yı seç, menholü direğe, direği BUSK'a sürükle.</dd>
+      <dt>4</dt><dd style="font-weight:500">BUSK'a dokun: 8 soketin hangi kapıya gittiğini düzenle.</dd>
+      <dt>5</dt><dd style="font-weight:500">Uyduda numaralar çatılara tam oturmuyorsa <b>Evleri hizala</b> ile düzelt.</dd></dl></section>`;
+  }
+  function socketEditor(d){
+    const P = portsOf(d), hs = buskHouses(d), taken = n => { const s = socketOf(n); return s && s.busk.id!==d.id ? s.busk.label : ''; };
+    const opts = cur => `<option value="">Boş</option>` + Array.from({length:28},(_,i)=>i+1).map(n=>{ const t = taken(n);
+      return `<option value="${n}" ${+cur===n?'selected':''}>Kapı ${n}${hs.includes(n)?' ●':''}${t?` (${esc(t)})`:''}</option>`; }).join('');
+    return `<div class="field" style="margin-bottom:-4px"><span>SOKETLER · ${usedSockets(d)}/${SOCKETS} dolu</span></div><div class="sockets">${Array.from({length:SOCKETS},(_,i)=>{ const k=i+1, u=P[k]||{}, used=u.house||u.note;
+      return `<div class="sock ${used?'used':''}"><span class="sn">${k}</span><select data-sock="${k}">${opts(u.house)}</select><input data-socknote="${k}" value="${esc(u.note||'')}" placeholder="Adres / not"></div>`; }).join('')}</div>
+      <p class="note">● bu BUSK'a kabloyla bağlı ev. Ev BUSK'a sürüklenince ilk boş sokete kendiliğinden yazılır.</p>`;
   }
   function renderHint(){
     const h = $('hint'); let html = '';
-    if (editing && mode==='draw'){
-      html = !draft ? `<span><b>${CABLE[ctype].l}</b> çiziyorsun. Başlangıç için bir eve, BUSK'a ya da direğe dokun.</span>`
-        : `<span>Yol boyunca dokunarak nokta koy. Başka evin çatısına koyduğun nokta <b>çatı atlama</b> olur. BUSK ya da direğe dokununca kablo biter. Eve bitirmek için son noktayı eve koyup <b>Bitir</b>'e bas.</span><button class="ok" data-act="finish">✓ Bitir</button><button class="cancel" data-act="undoPt">Son noktayı sil</button><button class="cancel" data-act="cancel">Vazgeç</button>`;
-    } else if (editing && ['pole','busk','splice'].includes(mode)) html = `<span>Yeni <b>${NODE_NAME[mode]}</b> koymak istediğin yere dokun.</span><button class="cancel" data-act="toSelect">Bitti</button>`;
-    else if (editing && mode==='connect') html = `<span><b>Sürükle-bağla:</b> Bir evi basılı tut, parmağını/fareyi BUSK'a ya da direğe kadar sürükleyip bırak, kablo çekilir. Çatı atlaması için kabloyu seç, üstüne çift tıkla, çıkan turuncu noktayı atlanan evin çatısına sürükle.</span>`;
-    else if (editing && mode==='move') html = `<span><b>Taşı:</b> Direk ve BUSK'ları sürükleyerek yerine koy. Kabloyu seçince turuncu noktalarını sürükleyerek yolunu düzelt.</span>`;
-    h.hidden = !html; h.innerHTML = html;
+    if (!editing) html = 'Düzenlemek için giriş yap.';
+    else if (mode==='draw') html = !draft ? `<span><b>Noktalı çiz:</b> başlangıç için bir eve, BUSK'a ya da direğe dokun.</span>`
+      : `<span>Yol boyunca dokun. <b>Başka evin çatısına koyduğun nokta çatı atlaması olur.</b> BUSK/direğe dokununca biter; evde bitirmek için son noktayı eve koy, <b>Bitir</b>.</span><button class="kbtn primary" data-act="finish">✓ Bitir</button><button class="kbtn" data-act="undoPt">Son noktayı sil</button><button class="kbtn" data-act="cancel">Vazgeç</button>`;
+    else if (mode==='connect') html = `<span><b>Sürükle bağla:</b> evi basılı tut → BUSK'a ya da direğe bırak. Menholü direğe sürüklersen omurga olur. Kabloyu seçip turuncu noktaları sürükleyerek yolunu düzeltebilirsin.</span>`;
+    else if (mode==='move') html = `<span><b>Taşı:</b> direk, BUSK ve menholü sürükleyerek yerine koy. Boş yeri sürüklersen plan kayar.</span>`;
+    else if (mode==='calib') html = view==='photo' ? `<span><b>Evleri hizala:</b> numaraları uydu fotoğrafında doğru çatının ortasına sürükle. Taşınanlar turuncu olur; her şey ona göre yeniden oturur.</span><button class="kbtn" data-act="resetCalib">Varsayılana dön</button>`
+      : `<span>Hizalama uydu görünümünde yapılır.</span><button class="kbtn primary" data-act="toPhoto">Uyduya geç</button>`;
+    else html = `<span>Yeni <b>${NODE_NAME[mode]}</b> için plana dokun.</span><button class="kbtn" data-act="toConnect">Bitti</button>`;
+    h.innerHTML = html;
   }
-  function sizeCanvas(){
-    if (window.innerWidth<=1100){ $('wrap').style.height=''; document.querySelector('.panel').style.cssText=''; return; }
-    const th = $('toolbar').getBoundingClientRect().height, hh = Math.max(440, window.innerHeight - th - 26);
-    $('wrap').style.height = hh+'px'; const pn = document.querySelector('.panel'); pn.style.maxHeight = hh+'px'; pn.style.top = (th+12)+'px';
-  }
-  window.addEventListener('resize', sizeCanvas);
   function renderTools(){
-    ['editTools','typeTools','histTools'].forEach(id=>{ $(id).hidden = !editing; });
-    $('typeTools').hidden = !(editing && (mode==='draw'||mode==='connect'));
     document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on', b.dataset.mode===mode));
     document.querySelectorAll('[data-type]').forEach(b=>b.classList.toggle('on', b.dataset.type===ctype));
-    document.querySelectorAll('[data-color]').forEach(b=>b.classList.toggle('on', b.dataset.color===colorMode));
-    $('undo').disabled = !hist.length; $('redo').disabled = !future.length;
-    $('saveBtn').hidden = !editing; $('saveBtn').disabled = !dirty;
-    $('editBtn').textContent = editing ? 'Düzenlemeyi kapat' : '✎ Düzenle';
-    $('saveState').textContent = editing ? (dirty ? '● Kaydedilmemiş değişiklik var' : 'Tüm değişiklikler kayıtlı') : '';
+    $('undo').disabled = !hist.length; $('redo').disabled = !future.length; $('saveBtn').disabled = !dirty || !editing;
+    $('saveState').textContent = !editing ? '' : dirty ? '● Kaydedilmemiş değişiklik' : 'Kayıtlı';
     $('saveState').classList.toggle('dirty', dirty);
   }
 
-  // ---- değişiklik / geri al ----
-  function mut(fn, keepFuture){
-    hist.push(JSON.stringify(NET)); if (hist.length>200) hist.shift(); if (!keepFuture) future.length = 0;
-    fn(); dirty = true; store.set('yf_net_draft', JSON.stringify({at:Date.now(), net:NET})); render();
-  }
+  // ---------- değişiklik / geri al ----------
+  const saveDraft = () => store.set('yf_net_draft', JSON.stringify({at:Date.now(), net:NET}));
+  function mut(fn){ hist.push(JSON.stringify(NET)); if (hist.length>200) hist.shift(); future.length = 0; fn(); dirty = true; saveDraft(); render(); }
   function undo(){ if (!hist.length) return; future.push(JSON.stringify(NET)); NET = JSON.parse(hist.pop()); dirty = true; render(); }
   function redo(){ if (!future.length) return; hist.push(JSON.stringify(NET)); NET = JSON.parse(future.pop()); dirty = true; render(); }
 
-  // ---- kablo çizimi ----
-  function pointFor(p, target){
-    const nid = target?.closest?.('[data-node]')?.dataset.node;
-    if (nid){ const d=node(nid); return {x:d.x, y:d.y, ref:nid}; }
-    return {x:Math.round(p.x*10)/10, y:Math.round(p.y*10)/10};
+  // ---------- kablo ----------
+  const refPoint = (ref, at) => { if (ref[0]==='h'){ const n=+ref.slice(1), c = at && houseAt(at.x,at.y)===n ? at : houseCenter(n); return {x:R1(c.x), y:R1(c.y), ref}; } const d=node(ref); return {x:d.x, y:d.y, ref}; };
+  function connect(from, to, pa, pb){
+    if (from[0]==='h' && to[0]==='h'){ toast('İki ev birbirine bağlanmaz; evi bir BUSK ya da direğe bırak. Çatı atlaması için kablo noktasını çatıya sürükle.'); render(); return; }
+    const hasHouse = from[0]==='h' || to[0]==='h';
+    const type = hasHouse ? (ctype==='omurga' ? 'drop' : ctype) : (ctype==='drop' ? 'omurga' : ctype);
+    const c = {id:uid('K'), type, pts:[refPoint(from,pa), refPoint(to,pb)], note:''};
+    let msg = '';
+    mut(()=>{ NET.cables.push(c);
+      const n = hasHouse ? +(from[0]==='h' ? from : to).slice(1) : 0, other = node(from[0]==='h' ? to : from);
+      const bk = other ? buskFrom(other.id) : null;
+      if (n && bk){ const k = autoSocket(bk, n), other2 = bk; msg = k ? `Kapı ${n} → ${other2.label}, ${k}. soket` : `Kapı ${n} → ${other2.label}${socketOf(n)?'':' (soketler dolu)'}`; }
+      else msg = n ? `Kapı ${n} kablosu eklendi` : `${CABLE[type].l} eklendi`;
+      sel = {kind:'cable', id:c.id}; });
+    toast(msg + '.', true);
   }
+  function pointFor(p, target){ const nid = target?.closest?.('[data-node]')?.dataset.node; if (nid){ const d=node(nid); return {x:d.x, y:d.y, ref:nid}; } return {x:R1(p.x), y:R1(p.y)}; }
   function addDraftPoint(p, target){
     const pt = pointFor(p, target);
     if (!draft){ draft = {type:ctype, pts:[pt]}; render(); return; }
-    const last = pos(draft.pts[draft.pts.length-1]);
-    if (Math.hypot(last.x-pos(pt).x, last.y-pos(pt).y) < 3) return;
-    draft.pts.push(pt);
-    if (pt.ref) return finishDraft();
-    render();
+    const last = pos(draft.pts[draft.pts.length-1]); if (Math.hypot(last.x-pos(pt).x, last.y-pos(pt).y) < 3) return;
+    const startRef = draft.pts[0].ref, hn = target?.closest?.('[data-house]')?.dataset.house;
+    if (!pt.ref && hn && startRef && startRef[0]!=='h'){ const c = refPoint('h'+hn, pt); draft.pts.push(c); return finishDraft(); }   // BUSK/direkten başlayan kablo dokunulan evde biter
+    draft.pts.push(pt); if (pt.ref) return finishDraft(); render();
   }
   function finishDraft(){
-    if (!draft) return;
-    if (draft.pts.length < 2){ toast('Kablo için en az iki nokta gerekli.'); return; }
+    if (!draft) return; if (draft.pts.length < 2){ toast('Kablo için en az iki nokta gerekli.'); return; }
     const pts = draft.pts.map(p=>({...p}));
     [0, pts.length-1].forEach(i=>{ const p=pts[i]; if (!p.ref){ const n=houseAt(p.x,p.y); if (n) p.ref='h'+n; } });
-    const c = {id:uid('K'), type:draft.type, pts, note:''};
-    draft = null; hover = null;
-    mut(()=>{ NET.cables.push(c); const i = cableInfo(c); if (i.house && i.other && node(i.other)?.type==='busk') autoSocket(node(i.other), i.house); });
-    const info = cableInfo(c);
-    toast(info.house ? `Kapı ${info.house} kablosu eklendi${info.jumps.length?` · çatı atlama: ${info.jumps.map(j=>'Kapı '+j).join(', ')}`:''}.` : 'Kablo eklendi.', true);
+    const c = {id:uid('K'), type:draft.type, pts, note:''}; draft = null; hover = null;
+    mut(()=>{ NET.cables.push(c); tidyCable(c); sel = {kind:'cable', id:c.id}; });
+    const info = cableInfo(c); toast(info.house ? `Kapı ${info.house} kablosu eklendi${info.jumps.length?` · çatı atlama: ${info.jumps.map(j=>'Kapı '+j).join(', ')}`:''}.` : 'Kablo eklendi.', true);
   }
 
-  // ---- fare / dokunmatik ----
+  // ---------- fare / dokunmatik ----------
   const toSvg = e => { const pt = svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
-  const ptrs = new Map(); let drag = null, pinch = null;
+  const toPlan = e => U(toSvg(e));
   function targetAt(cx, cy){
     const els = document.elementsFromPoint(cx, cy).filter(el=>svg.contains(el));
     for (const el of els){ const nid = el.closest('[data-node]')?.dataset.node; if (nid) return nid; }
     for (const el of els){ const hn = el.closest('[data-house]')?.dataset.house; if (hn) return 'h'+hn; }
     return null;
   }
-  const refPoint = (ref, at) => { if (ref[0]==='h'){ const c = at && houseAt(at.x,at.y)===+ref.slice(1) ? at : houseCenter(+ref.slice(1)); return {x:Math.round(c.x), y:Math.round(c.y), ref}; } const d = node(ref); return {x:d.x, y:d.y, ref}; };
+  const ptrs = new Map(); let drag = null, pinch = null;
   svg.addEventListener('pointerdown', e=>{
     svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
-    if (ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), vb:{...vb}}; drag = null; draft = mode==='draw' ? draft : null; hoverT = null; return; }
-    const p = toSvg(e), t = e.target;
-    const nid = t.closest('[data-node]')?.dataset.node, hd = t.closest('[data-handle]')?.dataset.handle, hn = t.closest('[data-house]')?.dataset.house;
-    drag = {sx:e.clientX, sy:e.clientY, moved:false, target:t, p0:p, vb0:{...vb}, kind:'pan'};
+    if (ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch = {d:Math.hypot(a.x-b.x,a.y-b.y), w:vbs[view].w}; drag = null; hoverT = null; if (mode!=='draw') draft = null; return; }
+    const t = e.target, p = toPlan(e);
+    drag = {sx:e.clientX, sy:e.clientY, moved:false, target:t, p0:p, vb0:{...vbs[view]}, kind:'pan'};
     if (!editing) return;
-    if (hd && (mode==='move'||mode==='connect')){ const [cid,i]=hd.split(':'); drag.kind='handle'; drag.cid=cid; drag.i=+i; }
+    const hd = t.closest('[data-handle]')?.dataset.handle, nid = t.closest('[data-node]')?.dataset.node, pin = t.closest('[data-pin]')?.dataset.pin;
+    if (mode==='calib' && pin){ drag.kind='pin'; drag.pin=+pin; }
+    else if (hd && (mode==='move'||mode==='connect')){ const [cid,i]=hd.split(':'); drag.kind='handle'; drag.cid=cid; drag.i=+i; }
     else if (mode==='move' && nid){ drag.kind='node'; drag.nid=nid; }
     else if (mode==='connect'){ const f = targetAt(e.clientX, e.clientY); if (f){ drag.kind='connect'; drag.from = f; } }
   });
   svg.addEventListener('pointermove', e=>{
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
-    if (pinch && ptrs.size===2){ const [a,b]=[...ptrs.values()], d=Math.hypot(a.x-b.x,a.y-b.y); const k = pinch.d/d;
-      const mid = toSvg({clientX:(a.x+b.x)/2, clientY:(a.y+b.y)/2}); zoomAt(mid, pinch.vb.w*k/vb.w); return; }
-    if (!drag){ if (draft && mode==='draw'){ hover = pointFor(toSvg(e), e.target); if (hover.ref) delete hover.ref; svg.innerHTML = planSVG(false); } return; }
+    if (pinch && ptrs.size===2){ const [a,b]=[...ptrs.values()], d=Math.hypot(a.x-b.x,a.y-b.y);
+      zoomAt(toSvg({clientX:(a.x+b.x)/2, clientY:(a.y+b.y)/2}), pinch.w*(pinch.d/d)/vbs[view].w); return; }
+    if (!drag){ if (draft && mode==='draw'){ hover = pointFor(toPlan(e), e.target); delete hover.ref; drawSvg(); } return; }
     if (!drag.moved && Math.hypot(e.clientX-drag.sx, e.clientY-drag.sy) < 6) return;
-    if (!drag.moved){ drag.moved = true; if (drag.kind==='node'||drag.kind==='handle'){ hist.push(JSON.stringify(NET)); future.length=0; } else if (drag.kind==='pan') svg.classList.add('panning'); }
-    const p = toSvg(e);
-    if (drag.kind==='pan'){ const sc = svg.getScreenCTM().a; vb.x = drag.vb0.x - (e.clientX-drag.sx)/sc; vb.y = drag.vb0.y - (e.clientY-drag.sy)/sc; svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); return; }
-    if (drag.kind==='connect'){
-      const tg = targetAt(e.clientX, e.clientY);
-      hoverT = tg && tg!==drag.from ? tg : null;
-      draft = {type: ctype, pts:[refPoint(drag.from, drag.p0)]}; hover = hoverT ? refPoint(hoverT, p) : {x:p.x, y:p.y};
-      svg.innerHTML = planSVG(false); return;
-    }
+    if (!drag.moved){ drag.moved = true; if (['node','handle','pin'].includes(drag.kind)){ hist.push(JSON.stringify(NET)); future.length=0; } else if (drag.kind==='pan') svg.classList.add('panning'); }
+    if (drag.kind==='pan'){ const sc = svg.getScreenCTM().a, vb = vbs[view]; vb.x = drag.vb0.x - (e.clientX-drag.sx)/sc; vb.y = drag.vb0.y - (e.clientY-drag.sy)/sc; svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); return; }
+    const p = toPlan(e);
+    if (drag.kind==='connect'){ const tg = targetAt(e.clientX, e.clientY); hoverT = tg && tg!==drag.from ? tg : null;
+      draft = {type:ctype, pts:[refPoint(drag.from, drag.p0)]}; hover = hoverT ? refPoint(hoverT, p) : {x:p.x, y:p.y}; drawSvg(); return; }
+    if (drag.kind==='pin'){ const q = toSvg(e); NET.calib ||= {}; NET.calib[drag.pin] = [R1(q.x/PK), R1(q.y/PK)]; }
     if (drag.kind==='node'){ const d=node(drag.nid); d.x=Math.round(p.x); d.y=Math.round(p.y); }
-    if (drag.kind==='handle'){ const c=NET.cables.find(x=>x.id===drag.cid), pt=c.pts[drag.i]; pt.x=Math.round(p.x*10)/10; pt.y=Math.round(p.y*10)/10; if (pt.ref && pt.ref[0]==='h') delete pt.ref; }
-    dirty = true; svg.innerHTML = planSVG(false);
+    if (drag.kind==='handle'){ const c=NET.cables.find(x=>x.id===drag.cid), pt=c.pts[drag.i]; pt.x=R1(p.x); pt.y=R1(p.y); if (pt.ref && pt.ref[0]==='h') delete pt.ref; }
+    dirty = true; drawSvg();
   });
-  function connect(from, to, pa, pb){
-    const a = refPoint(from, pa), b = refPoint(to, pb), hasHouse = from[0]==='h' || to[0]==='h';
-    if (from[0]==='h' && to[0]==='h'){ toast('İki evi birbirine değil, bir eve BUSK ya da direk bağla. (Çatı atlaması için noktalı çiz.)'); return; }
-    const type = hasHouse ? (ctype==='omurga' ? 'drop' : ctype) : (ctype==='drop' ? 'omurga' : ctype);
-    const c = {id:uid('K'), type, pts:[a, b], note:''};
-    let msg = '';
-    mut(()=>{
-      NET.cables.push(c);
-      const n = hasHouse ? +(from[0]==='h' ? from : to).slice(1) : 0, other = node(from[0]==='h' ? to : from);
-      if (n && other?.type==='busk'){ const k = autoSocket(other, n); msg = k ? `Kapı ${n} → ${other.label}, ${k}. soket` : `Kapı ${n} → ${other.label}`; }
-      else msg = n ? `Kapı ${n} kablosu eklendi` : 'Kablo eklendi';
-      sel = {kind:'cable', id:c.id};
-    });
-    toast(msg + '.', true);
-  }
   const up = e=>{
     ptrs.delete(e.pointerId); if (ptrs.size<2) pinch = null;
     svg.classList.remove('panning');
     if (!drag) return; const d = drag; drag = null;
     if (d.kind==='connect'){
       const tg = d.moved ? targetAt(e.clientX, e.clientY) : null; draft = null; hover = null; hoverT = null;
-      if (!d.moved){ tap(d.p0, d.target); return; }
-      if (tg && tg!==d.from) connect(d.from, tg, d.p0, toSvg(e)); else { render(); toast("Kabloyu bir BUSK'ın, direğin ya da evin üstüne bırak."); }
+      if (!d.moved) return tap(d.p0, d.target);
+      if (tg && tg!==d.from) connect(d.from, tg, d.p0, toPlan(e)); else { render(); toast("Kabloyu bir BUSK'ın, direğin, menholün ya da evin üstüne bırak."); }
       return;
     }
     if (d.moved){
-      if (d.kind==='handle'){ const c=NET.cables.find(x=>x.id===d.cid), last=d.i===c.pts.length-1, pt=c.pts[d.i]; if ((d.i===0||last) && !pt.ref){ const n=houseAt(pt.x,pt.y); if (n) pt.ref='h'+n; } }
-      if (d.kind!=='pan'){ store.set('yf_net_draft', JSON.stringify({at:Date.now(), net:NET})); render(); }
+      if (d.kind==='handle'){ const c=NET.cables.find(x=>x.id===d.cid), pt=c.pts[d.i];
+        if ((d.i===0||d.i===c.pts.length-1) && !pt.ref){ const tg = targetAt(e.clientX, e.clientY);
+          if (tg && tg[0]!=='h'){ const nd=node(tg); pt.ref=tg; pt.x=nd.x; pt.y=nd.y; } else { const n=houseAt(pt.x,pt.y); if (n) pt.ref='h'+n; }
+          tidyCable(c); toast(cableInfo(c).house ? `Kapı ${cableInfo(c).house} bağlandı.` : 'Uç bağlandı.', true); } }
+      if (d.kind!=='pan'){ saveDraft(); render(); }
       return;
     }
     tap(d.p0, d.target);
   };
   svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  const distSeg = (p,a,b) => { const dx=b.x-a.x, dy=b.y-a.y, L=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/L)); return Math.hypot(p.x-a.x-t*dx, p.y-a.y-t*dy); };
   svg.addEventListener('dblclick', e=>{
-    if (!editing) return; const p = toSvg(e);
-    if (mode==='draw' && draft){ finishDraft(); return; }
+    if (!editing) return; const p = toPlan(e);
+    if (mode==='draw' && draft) return finishDraft();
     if (mode!=='move' && mode!=='connect') return;
     const hd = e.target.closest('[data-handle]')?.dataset.handle;
-    if (hd){ const [cid,i]=hd.split(':'), c=NET.cables.find(x=>x.id===cid); if (+i>0 && +i<c.pts.length-1) mut(()=>{ c.pts.splice(+i,1); }); else toast('Kablonun başlangıç ve bitiş noktası silinemez; kabloyu silebilirsin.'); return; }
+    if (hd){ const [cid,i]=hd.split(':'), c=NET.cables.find(x=>x.id===cid); if (+i>0 && +i<c.pts.length-1) mut(()=>{ c.pts.splice(+i,1); }); else toast('Başlangıç ve bitiş noktası silinemez; gerekirse kabloyu sil.'); return; }
     const cid = e.target.closest('[data-cable]')?.dataset.cable;
     if (cid && sel?.kind==='cable' && sel.id===cid){ const c=NET.cables.find(x=>x.id===cid); let best=1, bd=Infinity;
-      for (let i=1;i<c.pts.length;i++){ const a=pos(c.pts[i-1]), b=pos(c.pts[i]), dd=distSeg(p,a,b); if (dd<bd){bd=dd;best=i;} }
-      mut(()=>{ c.pts.splice(best,0,{x:Math.round(p.x*10)/10, y:Math.round(p.y*10)/10}); }); }
+      for (let i=1;i<c.pts.length;i++){ const dd=distSeg(p,pos(c.pts[i-1]),pos(c.pts[i])); if (dd<bd){bd=dd;best=i;} }
+      mut(()=>{ c.pts.splice(best,0,{x:R1(p.x), y:R1(p.y)}); }); toast('Nokta eklendi. Turuncu noktayı atlanan evin çatısına sürükle.', true); }
   });
-  const distSeg = (p,a,b) => { const dx=b.x-a.x, dy=b.y-a.y, L=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/L)); return Math.hypot(p.x-a.x-t*dx, p.y-a.y-t*dy); };
   function tap(p, t){
     if (editing && mode==='draw') return addDraftPoint(p, t);
-    if (editing && ['pole','busk','splice'].includes(mode)){
-      const pre = {pole:'D', busk:'B', splice:'E'}[mode], id = uid(pre);
-      const cnt = NET.nodes.filter(d=>d.type===mode).length + 1;
-      const label = mode==='busk' ? `BUSK-${cnt}` : mode==='pole' ? `Direk-${cnt}` : `Ek-${cnt}`;
-      mut(()=>{ NET.nodes.push({id, type:mode, x:Math.round(p.x), y:Math.round(p.y), label}); sel = {kind:'node', id}; });
+    if (editing && ['pole','busk','splice','menhol'].includes(mode)){
+      const pre = {pole:'D', busk:'B', splice:'E', menhol:'M'}[mode], id = uid(pre), cnt = NET.nodes.filter(d=>d.type===mode).length + 1;
+      const label = {busk:`BUSK-${cnt}`, pole:`Direk-${NET.nodes.filter(d=>d.type==='pole'||d.type==='busk').length+1}`, splice:`Ek-${cnt}`, menhol:cnt>1?`Menhol-${cnt}`:'Site giriş menholü'}[mode];
+      mut(()=>{ NET.nodes.push({id, type:mode, x:Math.round(p.x), y:Math.round(p.y), label, ...(mode==='busk'?{ports:{}}:{})}); sel = {kind:'node', id}; });
       return;
     }
     const nid = t.closest('[data-node]')?.dataset.node, cid = t.closest('[data-cable]')?.dataset.cable, hn = t.closest('[data-house]')?.dataset.house;
-    sel = nid ? {kind:'node', id:nid} : cid ? {kind:'cable', id:cid} : hn ? {kind:'house', n:+hn} : null;
-    render();
-    if (sel && window.innerWidth<=1100) $('selCard').scrollIntoView({behavior:'smooth', block:'nearest'});
+    select(nid ? {kind:'node', id:nid} : cid ? {kind:'cable', id:cid} : hn ? {kind:'house', n:+hn} : null);
+  }
+  function select(s, zoomTo){
+    sel = s; render();
+    renderFocusChip();
+    if (s && zoomTo) zoomToSel();
+    if (s && window.innerWidth<=1180 && $('detail').firstElementChild) $('detail').scrollIntoView({behavior:'smooth', block:'nearest'});
+  }
+  function renderFocusChip(){
+    const fc = $('focusChip'); if (!fc) return;
+    if (!sel){ fc.hidden = true; return; }
+    const txt = sel.kind==='house' ? `Kapı ${sel.n} gösteriliyor` : sel.kind==='node' ? `${esc(node(sel.id)?.label||'')} gösteriliyor` : 'Kablo gösteriliyor';
+    fc.hidden = false; fc.innerHTML = `<div class="chip-focus">${txt}<button type="button" data-close aria-label="Kapat">×</button></div>`;
+  }
+  function zoomToSel(){
+    const FS = focusSet(); if (!FS) return; const pts = [];
+    FS.H.forEach(n=>houseCorners(n).forEach(p=>pts.push(V(p)))); FS.N.forEach(id=>{ const d=node(id); if (d) pts.push(V(d)); });
+    FS.C.forEach(id=>{ const c=NET.cables.find(x=>x.id===id); c && c.pts.forEach(p=>pts.push(V(pos(p)))); });
+    if (!pts.length) return;
+    const x0=Math.min(...pts.map(p=>p.x)), x1=Math.max(...pts.map(p=>p.x)), y0=Math.min(...pts.map(p=>p.y)), y1=Math.max(...pts.map(p=>p.y));
+    const pad = 120, F0 = FULL[view], r = svg.getBoundingClientRect(), asp = (r.width/r.height) || 1;
+    let w = Math.max(x1-x0+pad*2, 420), h = Math.max(y1-y0+pad*2, 420); if (w/h < asp) w = h*asp; else h = w/asp;
+    vbs[view] = (w > F0.w*1.1 && h > F0.h*1.1) ? {...F0} : {x:(x0+x1)/2-w/2, y:(y0+y1)/2-h/2, w, h};
+    drawSvg();
   }
 
-  // ---- yakınlaştırma ----
-  function zoomAt(c, k){ const nw = Math.max(120, Math.min(FULL.w*2.2, vb.w*k)), f = nw/vb.w; vb = {x:c.x-(c.x-vb.x)*f, y:c.y-(c.y-vb.y)*f, w:nw, h:vb.h*f}; svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
-  const center = () => ({x:vb.x+vb.w/2, y:vb.y+vb.h/2});
+  // ---------- yakınlaştırma ----------
+  function zoomAt(c, k){ const vb = vbs[view], F0 = FULL[view], nw = Math.max(140, Math.min(F0.w*2.5, vb.w*k)), f = nw/vb.w; vbs[view] = {x:c.x-(c.x-vb.x)*f, y:c.y-(c.y-vb.y)*f, w:nw, h:vb.h*f}; drawSvg(); }
+  const center = () => { const vb = vbs[view]; return {x:vb.x+vb.w/2, y:vb.y+vb.h/2}; };
   svg.addEventListener('wheel', e=>{ e.preventDefault(); zoomAt(toSvg(e), Math.exp(e.deltaY*0.0015)); }, {passive:false});
   $('zin').onclick = () => zoomAt(center(), 1/1.35);
   $('zout').onclick = () => zoomAt(center(), 1.35);
-  $('zfit').onclick = () => { vb = {...FULL}; render(); };
+  $('zfit').onclick = () => { vbs[view] = {...FULL[view]}; drawSvg(); };
 
-  // ---- panel ve araç düğmeleri ----
+  // ---------- düğmeler ----------
   document.addEventListener('click', e=>{
-    const b = e.target.closest('[data-mode],[data-type],[data-color],[data-act],[data-close],[data-row]'); if (!b) return;
-    if (b.dataset.mode){ mode = b.dataset.mode; draft = null; hover = null; render(); }
-    else if (b.dataset.type){ ctype = b.dataset.type; if (draft) draft.type = ctype; render(); }
-    else if (b.dataset.color){ colorMode = b.dataset.color; render(); }
-    else if (b.dataset.close!==undefined){ sel = null; render(); }
-    else if (b.dataset.row){ sel = {kind:'house', n:+b.dataset.row}; render(); const c=houseCenter(+b.dataset.row); if (vb.w<FULL.w){ vb.x=c.x-vb.w/2; vb.y=c.y-vb.h/2; render(); } }
-    else { const a = b.dataset.act;
-      if (a==='finish') finishDraft();
-      else if (a==='cancel'){ draft=null; hover=null; render(); }
-      else if (a==='undoPt'){ if (draft){ draft.pts.pop(); if (!draft.pts.length) draft=null; render(); } }
-      else if (a==='toSelect'){ mode='connect'; render(); }
-      else if (a==='autoSock' && sel?.kind==='house'){ const n=sel.n, b=houseInfo(n).busk; mut(()=>{ const k=autoSocket(b,n); if(!k) toast(`${b.label} soketleri dolu.`); }); }
-      else if (a==='drawFrom' && sel?.kind==='house'){ const c=houseCenter(sel.n); mode='draw'; ctype='drop'; draft={type:'drop', pts:[{x:Math.round(c.x), y:Math.round(c.y), ref:'h'+sel.n}]}; render(); }
-      else if (a==='drawFromNode' && sel?.kind==='node'){ const d=node(sel.id); mode='draw'; draft={type:ctype, pts:[{x:d.x, y:d.y, ref:d.id}]}; render(); }
-      else if (a==='delCable' && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables = NET.cables.filter(c=>c.id!==id); }); }
-      else if (a==='delNode' && sel?.kind==='node'){ const id=sel.id, d=node(id); if (!confirm(`${d.label} silinsin mi? Bağlı kablolar kalır, ucu serbest nokta olur.`)) return; sel=null;
-        mut(()=>{ NET.cables.forEach(c=>c.pts.forEach(p=>{ if (p.ref===id){ p.x=d.x; p.y=d.y; delete p.ref; } })); NET.nodes = NET.nodes.filter(x=>x.id!==id); }); }
-    }
+    const b = e.target.closest('[data-view],[data-mode],[data-type],[data-act],[data-close],[data-pick],[data-busk]'); if (!b) return;
+    if (b.dataset.view){ view = b.dataset.view; store.set('yf_view', view); hoverT = null; render(); if (sel && PAGE==='view') zoomToSel(); return; }
+    if (b.dataset.mode){ mode = b.dataset.mode; draft = null; hover = null; if (mode==='calib' && view!=='photo'){ view='photo'; store.set('yf_view', view); } render(); return; }
+    if (b.dataset.type){ ctype = b.dataset.type; if (draft) draft.type = ctype; render(); return; }
+    if (b.dataset.close!==undefined){ select(null); return; }
+    if (b.dataset.pick){ e.stopPropagation(); select({kind:'house', n:+b.dataset.pick}, true); return; }
+    if (b.dataset.busk){ select({kind:'node', id:b.dataset.busk}, true); return; }
+    const a = b.dataset.act;
+    if (a==='finish') finishDraft();
+    else if (a==='cancel'){ draft=null; hover=null; render(); }
+    else if (a==='undoPt'){ if (draft){ draft.pts.pop(); if (!draft.pts.length) draft=null; render(); } }
+    else if (a==='toConnect'){ mode='connect'; render(); }
+    else if (a==='toPhoto'){ view='photo'; store.set('yf_view', view); render(); }
+    else if (a==='resetCalib'){ if (confirm('Ev hizalaması varsayılana dönsün mü?')) mut(()=>{ NET.calib = {}; }); }
+    else if (a==='autoSock' && sel?.kind==='house'){ const n=sel.n, bk=houseInfo(n).busk; mut(()=>{ if (!autoSocket(bk,n)) toast(`${bk.label} soketleri dolu.`); }); }
+    else if (a==='drawFrom' && sel?.kind==='house'){ const c=houseCenter(sel.n); mode='draw'; ctype='drop'; draft={type:'drop', pts:[{x:R1(c.x), y:R1(c.y), ref:'h'+sel.n}]}; render(); }
+    else if (a==='drawFromNode' && sel?.kind==='node'){ const d=node(sel.id); mode='draw'; draft={type:ctype, pts:[{x:d.x, y:d.y, ref:d.id}]}; render(); }
+    else if (a==='delCable' && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables = NET.cables.filter(c=>c.id!==id); }); }
+    else if (a==='addBusk' && sel?.kind==='node'){ const d=node(sel.id); mut(()=>{ d.type='busk'; d.ports ||= {}; d.pole = d.label; d.label = `BUSK-${busks().length}`; }); }
+    else if (a==='rmBusk' && sel?.kind==='node'){ const d=node(sel.id); if (usedSockets(d) && !confirm(`${d.label} içindeki soket kayıtları silinecek. Devam edilsin mi?`)) return;
+      mut(()=>{ d.type='pole'; delete d.ports; d.label = d.pole || `Direk (${d.label})`; delete d.pole; }); }
+    else if (a==='delNode' && sel?.kind==='node'){ const id=sel.id, d=node(id); if (!confirm(`${d.label} silinsin mi? Bağlı kablolar kalır, ucu boşta kalır.`)) return; sel=null;
+      mut(()=>{ NET.cables.forEach(c=>c.pts.forEach(p=>{ if (p.ref===id){ p.x=d.x; p.y=d.y; delete p.ref; } })); NET.nodes = NET.nodes.filter(x=>x.id!==id); }); }
   });
   document.addEventListener('change', e=>{
-    const id = e.target.id; if (!editing || !sel) return;
-    if (sel.kind==='house' && ['fTT','fNote'].includes(id)){ const n=sel.n, v=e.target.value.trim();
-      mut(()=>{ const r = {...hrec(n)}; r[{fTT:'tt',fNote:'note'}[id]] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); }
-    if (sel.kind==='cable'){ const c=NET.cables.find(x=>x.id===sel.id); if (id==='fType') mut(()=>{ c.type=e.target.value; }); if (id==='fCNote') mut(()=>{ c.note=e.target.value.trim(); }); }
-    const sk = e.target.dataset?.sock, skn = e.target.dataset?.socknote;
-    if (sel.kind==='node' && (sk || skn)){ const d=node(sel.id), k=sk||skn, v=e.target.value.trim();
+    if (!editing || !sel) return; const id = e.target.id, v = (e.target.value||'').trim();
+    if (sel.kind==='house' && (id==='fTT'||id==='fNote')){ const n=sel.n;
+      mut(()=>{ const r = {...hrec(n)}; r[id==='fTT'?'tt':'note'] = v; Object.keys(r).forEach(k=>{ if(!r[k]) delete r[k]; }); if (Object.keys(r).length) NET.houses[n]=r; else delete NET.houses[n]; }); return; }
+    if (sel.kind==='cable'){ const c=NET.cables.find(x=>x.id===sel.id); if (id==='fType') mut(()=>{ c.type=v; }); if (id==='fCNote') mut(()=>{ c.note=v; }); return; }
+    if (sel.kind!=='node') return; const d = node(sel.id);
+    const sk = e.target.dataset.sock, skn = e.target.dataset.socknote;
+    if (sk || skn){ const k = sk || skn;
       if (sk && v){ const o = socketOf(+v); if (o && !(o.busk.id===d.id && o.k===+k) && !confirm(`Kapı ${v} şu an ${o.busk.label} ${o.k}. sokette. Buraya taşınsın mı?`)){ render(); return; } }
       mut(()=>{ d.ports ||= {}; const cur = {...(d.ports[k]||{})};
-        if (sk){ if (v){ const o = socketOf(+v); if (o) { delete o.busk.ports[o.k].house; if (!o.busk.ports[o.k].note) delete o.busk.ports[o.k]; } cur.house = +v; } else delete cur.house; }
+        if (sk){ if (v){ const o = socketOf(+v); if (o){ delete o.busk.ports[o.k].house; if (!o.busk.ports[o.k].note) delete o.busk.ports[o.k]; } cur.house = +v; } else delete cur.house; }
         else { if (v) cur.note = v; else delete cur.note; }
         if (cur.house || cur.note) d.ports[k] = cur; else delete d.ports[k]; });
       return; }
-    if (sel.kind==='node' && id==='fLabel'){ const d=node(sel.id), v=e.target.value.trim(); if (v) mut(()=>{ d.label=v; }); }
+    if (id==='fLabel' && v) mut(()=>{ d.label=v; });
   });
-  $('undo').onclick = undo; $('redo').onclick = redo;
+  if (PAGE==='edit'){ $('undo').onclick = undo; $('redo').onclick = redo; }
   document.addEventListener('keydown', e=>{
     if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+    if (e.key==='Escape'){ draft=null; hover=null; if (mode==='draw') mode='connect'; select(null); return; }
     if (!editing) return;
     if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z'){ e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); }
-    else if (e.key==='Escape'){ draft=null; hover=null; if (mode!=='draw') sel=null; mode = mode==='draw' ? 'connect' : mode; render(); }
+    else if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='s'){ e.preventDefault(); save(); }
     else if (e.key==='Enter' && draft) finishDraft();
     else if ((e.key==='Delete'||e.key==='Backspace') && sel?.kind==='cable'){ const id=sel.id; sel=null; mut(()=>{ NET.cables=NET.cables.filter(c=>c.id!==id); }); }
-    else if (e.key==='v') { mode='move'; draft=null; render(); }
-    else if (e.key==='k') { mode='draw'; render(); }
   });
   window.addEventListener('beforeunload', e=>{ if (dirty){ e.preventDefault(); e.returnValue=''; } });
 
-  // ---- veri ----
+  // ---------- veri ----------
   function toast(msg, ok){ const t=$('toast'); t.textContent=msg; t.className = ok?'ok':''; t.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(()=>{t.hidden=true}, ok?3200:6500); }
+  function tidyCable(c){   // ev + BUSK/direk uçlu kablo "ev bağlantısı"dır; BUSK'a bağlanan ev boş sokete yazılır
+    const a=c.pts[0].ref, b=c.pts[c.pts.length-1].ref, h = [a,b].find(r=>r&&r[0]==='h'), o = [a,b].find(r=>r&&r[0]!=='h');
+    if (h && c.type==='omurga') c.type = 'drop';
+    if (h && o){ const bk = buskFrom(o); if (bk) autoSocket(bk, +h.slice(1)); }
+  }
+  function migrate(n){
+    n.nodes ||= []; n.cables ||= []; n.houses ||= {}; n.calib ||= {}; n.scale ||= 8;
+    const old = (n.v||1) < 2;
+    if (old){
+      // v1: BUSK'lar evlere çok yakındı (x=742) → 800'e; giriş noktası menhole dönüşür (sol alttan 40 m sağ, 30 m aşağı)
+      n.nodes.forEach(d=>{ if ((d.type==='busk'||d.type==='pole'||d.type==='splice') && d.x>=736 && d.x<=752) d.x = 800; if (d.type==='entry'){ d.type='menhol'; d.label='Site giriş menholü'; d.x=430; d.y=1504; } });
+    }
+    // BUSK'ın üstüne konmuş ek noktaları BUSK'la birleşir
+    n.nodes.filter(d=>d.type==='splice').forEach(sp=>{ const bk = n.nodes.find(d=>d.type==='busk' && Math.hypot(d.x-sp.x, d.y-sp.y) < 16);
+      if (bk){ n.cables.forEach(c=>c.pts.forEach(p=>{ if (p.ref===sp.id){ p.ref=bk.id; p.x=bk.x; p.y=bk.y; } })); n.nodes = n.nodes.filter(d=>d!==sp); } });
+    n.cables.forEach(c=>c.pts.forEach(p=>{ if (p.ref && p.ref[0]!=='h'){ const d=n.nodes.find(x=>x.id===p.ref); if (d){ p.x=d.x; p.y=d.y; } } }));
+    if (!n.nodes.some(d=>d.type==='menhol')) n.nodes.push({id:'M1', type:'menhol', x:430, y:1504, label:'Site giriş menholü'});
+    n.nodes.forEach(d=>{ if (d.type==='busk') d.ports ||= {}; });
+    Object.values(n.houses).forEach(h=>{ delete h.port; if (h.tt && LEGACY[h.tt]) h.tt = LEGACY[h.tt]; });
+    n.v = 2; if (old){ const keep = NET; NET = n; n.cables.forEach(tidyCable); NET = keep; } return n;
+  }
   function applyData(d){
-    DATA = d;
-    NET = d?.public?.network ? JSON.parse(JSON.stringify(d.public.network)) : DEFAULT_NET();
-    NET.nodes ||= []; NET.cables ||= []; NET.houses ||= {}; NET.scale ||= 8;
-    $('updated').textContent = NET.updated ? new Date(NET.updated).toLocaleString('tr-TR',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'Henüz kablo planı kaydedilmedi';
+    DATA = d; NET = migrate(d?.public?.network ? JSON.parse(JSON.stringify(d.public.network)) : DEFAULT_NET());
+    if ($('updated')) $('updated').textContent = NET.updated ? fmtDate(NET.updated) : 'henüz kaydedilmedi';
   }
   async function loadPublic(){
     try { const r = await fetch(`${API}?ref=${BRANCH}&t=${Date.now()}`, {headers:{Accept:'application/vnd.github.raw+json'}, cache:'no-store'}); if (!r.ok) throw 0; return await r.json(); }
@@ -484,102 +607,103 @@
     const j = await r.json(); return {sha:j.sha, data:JSON.parse(td.decode(b64d(j.content)))};
   }
   async function save(){
-    if (!dirty) return;
+    if (!dirty || !editing) return;
     $('saveBtn').disabled = true; $('saveState').textContent = 'Kaydediliyor…';
     for (let attempt=0; attempt<3; attempt++){
       try {
-        const {sha, data} = await ghGet();           // en güncel hâl: sadece kablo kısmı değişir
+        const {sha, data} = await ghGet();        // en güncel hâl alınır, sadece kablo planı değiştirilir
         data.public ||= {}; NET.updated = new Date().toISOString(); data.public.network = NET;
         const r = await fetch(API, {method:'PUT', headers:{Authorization:'Bearer '+TOKEN, Accept:'application/vnd.github+json', 'Content-Type':'application/json'},
           body: JSON.stringify({message:'Kablo planı güncellendi', content:b64e(te.encode(JSON.stringify(data,null,1)+'\n')), sha, branch:BRANCH})});
         if (r.status===409 || r.status===422) continue;
         if (r.status===401) throw {code:'token'}; if (r.status===403||r.status===404) throw {code:'access'}; if (!r.ok) throw {code:'net'};
         DATA = data; dirty = false; store.del('yf_net_draft');
-        $('updated').textContent = new Date(NET.updated).toLocaleString('tr-TR',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
-        toast('Kablo planı kaydedildi. Linki açan herkes son hâli görür.', true); renderTools(); return;
+        toast('Kaydedildi. Türk Telekom linkini açan herkes son hâli görür.', true); renderTools(); return;
       } catch(e){
-        toast(e.code==='token' ? 'GitHub anahtarı geçersiz. Düzenlemeyi kapatıp yeniden giriş yap.' : e.code==='access' ? 'Bu anahtarın yazma izni yok.' : 'Kaydedilemedi. İnternet bağlantını kontrol et.');
+        toast(e.code==='token' ? 'GitHub anahtarı geçersiz; sayfayı yenileyip yeniden giriş yap.' : e.code==='access' ? 'Bu anahtarın yazma izni yok.' : 'Kaydedilemedi. İnternet bağlantını kontrol et.');
         renderTools(); return;
       }
     }
-    toast('Kayıt çakıştı, tekrar Kaydet\'e bas.'); renderTools();
+    toast("Kayıt çakıştı, tekrar Kaydet'e bas."); renderTools();
   }
-  $('saveBtn').onclick = save;
-
   async function startEdit(tok){
-    try {
-      const r = await fetch(`https://api.github.com/repos/${REPO}`, {headers:{Authorization:'Bearer '+tok, Accept:'application/vnd.github+json'}});
-      if (!r.ok) throw 0; const j = await r.json();
-      if (!j.permissions?.push){ toast('Bu anahtarın yazma izni yok.'); return false; }
-    } catch { toast('GitHub anahtarı doğrulanamadı.'); return false; }
+    try { const r = await fetch(`https://api.github.com/repos/${REPO}`, {headers:{Authorization:'Bearer '+tok, Accept:'application/vnd.github+json'}});
+      if (!r.ok) throw 0; const j = await r.json(); if (!j.permissions?.push){ toast('Bu anahtarın yazma izni yok.'); return false; } }
+    catch { toast('GitHub anahtarı doğrulanamadı.'); return false; }
     TOKEN = tok; store.set('yf_token', tok);
     try { const {data} = await ghGet(); applyData(data); } catch {}
     const dr = store.get('yf_net_draft');
-    if (dr){ try { const j = JSON.parse(dr); const savedAt = NET.updated ? Date.parse(NET.updated) : 0;
-      if (j.at > savedAt && JSON.stringify(j.net) !== JSON.stringify(NET) && confirm('Bu cihazda kaydedilmemiş bir kablo çizimi var. Geri yüklensin mi?')){ hist.push(JSON.stringify(NET)); NET = j.net; dirty = true; }
+    if (dr){ try { const j = JSON.parse(dr), savedAt = NET.updated ? Date.parse(NET.updated) : 0;
+      if (j.at > savedAt && JSON.stringify(migrate(j.net)) !== JSON.stringify(NET) && confirm('Bu cihazda kaydedilmemiş bir çizim var. Geri yüklensin mi?')){ hist.push(JSON.stringify(NET)); NET = migrate(j.net); dirty = true; }
       else store.del('yf_net_draft'); } catch {} }
-    editing = true; mode = 'connect'; render(); return true;
+    editing = true; render(); return true;
   }
-  $('editBtn').onclick = async () => {
-    if (editing){ if (dirty && !confirm('Kaydedilmemiş değişiklikler var. Yine de düzenlemeyi kapatayım mı? (Bu cihazda taslak olarak saklanır.)')) return;
-      editing = false; draft = null; mode = 'connect'; if (dirty){ dirty = false; applyData(DATA); } render(); return; }
-    const t = store.get('yf_token'); if (t && await startEdit(t)) return;
-    $('loginModal').hidden = false; $('tokenIn').focus();
-  };
-  $('loginForm').onsubmit = async e => { e.preventDefault(); if (await startEdit($('tokenIn').value.trim())) $('loginModal').hidden = true; };
-  $('loginCancel').onclick = () => { $('loginModal').hidden = true; };
 
-  // ---- çıktı ----
-  $('printBtn').onclick = () => { const old = {...vb}; vb = {...FULL}; sel = null; render(); setTimeout(()=>{ window.print(); vb = old; render(); }, 60); };
-  $('pngBtn').onclick = async () => {
-    const S = 1.6, W = FULL.w, H = FULL.h, TW = 640, HEAD = 120, EXTRA = Math.max(0, Array.from({length:28},(_,i)=>i+1).filter(n=>hrec(n).note).length*20 + NET.nodes.filter(d=>d.type==='busk').length*66 - 200);
+  // ---------- çıktı ----------
+  async function ensurePhotoData(){
+    if (photoData) return;
+    const b = await (await fetch(PHOTO)).blob();
+    photoData = await new Promise(res=>{ const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+  }
+  async function exportPNG(){
+    try { if (view==='photo') await ensurePhotoData(); } catch { toast('Uydu fotoğrafı yüklenemedi.'); return; }
+    const F0 = FULL[view], S = 1.6, PH = 1500, PW = Math.round(F0.w*PH/F0.h), TW = 660, HEAD = 120;
+    const notes = Array.from({length:28},(_,i)=>i+1).filter(n=>hrec(n).note), B = busks();
+    const rightH = 60 + 29*24 + 60 + B.length*70 + 40 + 5*24 + (notes.length ? 40 + notes.length*20 : 0);
+    const H = HEAD + Math.max(PH, rightH) + 20, W = PW + TW;
     const old = sel; sel = null;
-    const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${FULL.x} ${FULL.y} ${W} ${H}">${planSVG(true)}</svg>`;
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="${F0.x} ${F0.y} ${F0.w} ${F0.h}">${planSVG(true)}</svg>`;
     sel = old;
     const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
     try { await img.decode(); } catch { toast('Resim oluşturulamadı.'); return; }
-    const cv = document.createElement('canvas'); cv.width = (W+TW)*S; cv.height = (H+HEAD+EXTRA)*S; const g = cv.getContext('2d'); g.scale(S,S);
-    g.fillStyle = '#fff'; g.fillRect(0,0,W+TW,H+HEAD+EXTRA);
-    g.fillStyle = '#172033'; g.font = '800 30px Arial'; g.fillText('Yener Sitesi — Fiber Kablo Planı', 28, 50);
-    g.fillStyle = '#778399'; g.font = '15px Arial'; g.fillText(`Türk Telekom saha planı · ${new Date().toLocaleDateString('tr-TR')} · uzunluklar yaklaşıktır`, 28, 80);
-    g.drawImage(img, 0, HEAD, W, H);
-    let y = HEAD + 30; const x0 = W + 10;
-    g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('BAĞLANTI LİSTESİ', x0, y); y += 26;
-    const cols = [0, 52, 210, 340, 520]; const head = ['KAPI','TT DURUMU','BUSK / SOKET','ÇATI ATLAMA','KABLO'];
-    g.fillStyle = '#9aa4b5'; g.font = '700 11px Arial'; head.forEach((h,i)=>g.fillText(h, x0+cols[i], y)); y += 10;
+    const cv = document.createElement('canvas'); cv.width = W*S; cv.height = H*S; const g = cv.getContext('2d'); g.scale(S,S);
+    g.fillStyle = '#fff'; g.fillRect(0,0,W,H);
+    g.fillStyle = '#0f172a'; g.font = '800 30px Arial'; g.fillText('Yener Sitesi — Fiber Saha Planı', 28, 50);
+    g.fillStyle = '#5b6577'; g.font = '15px Arial'; g.fillText(`Türk Telekom · ${view==='photo'?'uydu görünümü':'şema'} · ${new Date().toLocaleDateString('tr-TR')} · kablo uzunlukları yaklaşıktır`, 28, 80);
+    g.drawImage(img, 0, HEAD, PW, PH);
+    let y = HEAD + 30; const x0 = PW + 16, sec = t => { g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText(t, x0, y); };
+    sec('BAĞLANTI LİSTESİ'); y += 26;
+    const cols = [0, 50, 200, 340, 545]; g.fillStyle = '#98a2b3'; g.font = '700 11px Arial'; ['KAPI','DURUM','BUSK / SOKET','ÇATI ATLAMA','KABLO'].forEach((h,i)=>g.fillText(h, x0+cols[i], y)); y += 10;
     for (let n=1;n<=28;n++){
-      const hi = houseInfo(n), t = TT[ttOf(n)], r = hrec(n);
-      g.strokeStyle = '#eef1f6'; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0+TW-30, y); g.stroke(); y += 24;
-      g.fillStyle = '#172033'; g.font = '700 14px Arial'; g.fillText(String(n), x0+cols[0], y-6);
+      const hi = houseInfo(n), t = TT[ttOf(n)];
+      g.strokeStyle = '#eef1f6'; g.beginPath(); g.moveTo(x0, y); g.lineTo(x0+TW-36, y); g.stroke(); y += 24;
+      g.fillStyle = '#0f172a'; g.font = '700 14px Arial'; g.fillText(String(n), x0, y-6);
       g.fillStyle = t.c; g.beginPath(); g.arc(x0+cols[1]+6, y-11, 6, 0, 7); g.fill();
-      g.fillStyle = '#172033'; g.font = '13px Arial'; g.fillText(t.s, x0+cols[1]+18, y-6);
+      g.fillStyle = '#0f172a'; g.font = '13px Arial'; g.fillText(t.s, x0+cols[1]+18, y-6);
       g.fillText(hi.busk ? hi.busk.label + (hi.socket ? ' · S'+hi.socket : '') : '—', x0+cols[2], y-6);
-      g.fillStyle = hi.jumps.length ? '#a35a00' : '#9aa4b5'; g.fillText(hi.jumps.length ? hi.jumps.map(j=>'Kapı '+j).join(', ') : '—', x0+cols[3], y-6);
-      g.fillStyle = '#172033'; g.fillText(hi.len ? `~${Math.round(hi.len)} m` : '—', x0+cols[4], y-6);
+      g.fillStyle = hi.jumps.length ? '#a35a00' : '#98a2b3'; g.fillText(hi.jumps.length ? hi.jumps.map(j=>'Kapı '+j).join(', ') : '—', x0+cols[3], y-6);
+      g.fillStyle = '#0f172a'; g.fillText(hi.len ? `~${Math.round(hi.len)} m` : '—', x0+cols[4], y-6);
     }
-    y += 34; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('İŞARETLER', x0, y); y += 24;
-    const leg = [['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#ff8a00','dot','Çatıdan atlama'],['#0f766e','box','BUSK (direkte)'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','box','TT giriş'],
-      ...Object.values(TT).slice(0,4).map(v=>[v.c,'box',v.l])];
-    leg.forEach((l,i)=>{ const cx = x0 + (i%2)*300, cy = y + Math.floor(i/2)*24; g.fillStyle = l[0];
+    y += 40; sec('BUSK SOKETLERİ'); y += 6;
+    B.forEach(d=>{ y += 24; g.fillStyle = '#0f766e'; g.font = '700 14px Arial'; g.fillText(`${d.label}  ·  ${usedSockets(d)}/${SOCKETS} dolu`, x0, y);
+      for (let k=1;k<=SOCKETS;k++){ const u = portsOf(d)[k] || {}, cx = x0 + ((k-1)%4)*156, cy = y + 23 + Math.floor((k-1)/4)*21, f = u.house||u.note;
+        g.fillStyle = f ? '#0f766e' : '#cbd3df'; g.fillRect(cx, cy-13, 18, 15); g.fillStyle = '#fff'; g.font = '700 10px Arial'; g.fillText(String(k), cx+6, cy-2);
+        g.fillStyle = f ? '#0f172a' : '#98a2b3'; g.font = '12.5px Arial'; g.fillText((u.house ? 'Kapı '+u.house+(u.note?' · '+u.note:'') : (u.note||'boş')).slice(0,20), cx+24, cy); }
+      y += 46; });
+    y += 24; sec('İŞARETLER'); y += 22;
+    const leg = [['#2f9e62','box','Bağlandı (satışa açık)'],['#1d2230','box','Bağlantı yok (satışa kapalı)'],['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#f08c00','dot','Çatıdan atlama'],['#0f766e','box','Direk + BUSK'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','dot','Menhol']];
+    leg.forEach((l,i)=>{ const cx = x0 + (i%2)*310, cy = y + Math.floor(i/2)*24; g.fillStyle = l[0];
       if (l[1]==='line') g.fillRect(cx, cy-8, 22, 5); else if (l[1]==='dot'){ g.beginPath(); g.arc(cx+8, cy-6, 7, 0, 7); g.fill(); } else g.fillRect(cx, cy-13, 18, 14);
-      g.fillStyle = '#2a3242'; g.font = '13px Arial'; g.fillText(l[2], cx+30, cy-1); });
-    y += Math.ceil(leg.length/2)*24 + 26; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('BUSK SOKETLERİ', x0, y); y += 8;
-    NET.nodes.filter(d=>d.type==='busk').forEach(d=>{ y += 24; g.fillStyle = '#0f766e'; g.font = '700 14px Arial'; g.fillText(`${d.label}  (${usedSockets(d)}/${SOCKETS})`, x0, y);
-      for (let k=1;k<=SOCKETS;k++){ const u = portsOf(d)[k] || {}, cx = x0 + ((k-1)%4)*150, cy = y + 22 + Math.floor((k-1)/4)*20;
-        g.fillStyle = (u.house||u.note) ? '#0f766e' : '#c4ccd8'; g.fillRect(cx, cy-12, 16, 14); g.fillStyle = '#fff'; g.font = '700 10px Arial'; g.fillText(String(k), cx+5, cy-1);
-        g.fillStyle = '#2a3242'; g.font = '12.5px Arial'; g.fillText((u.house ? 'Kapı '+u.house : (u.note||'boş')).slice(0,16), cx+22, cy); }
-      y += 42; });
-    const notes = Array.from({length:28},(_,i)=>i+1).filter(n=>hrec(n).note);
-    if (notes.length){ y += 26; g.fillStyle = '#315bce'; g.font = '700 13px Arial'; g.fillText('NOTLAR', x0, y); y += 22; g.font = '13px Arial'; g.fillStyle = '#2a3242';
-      notes.forEach(n=>{ if (y < H+HEAD+EXTRA-20){ g.fillText(`Kapı ${n}: ${hrec(n).note}`.slice(0,80), x0, y); y += 20; } }); }
-    const a = document.createElement('a'); a.download = `yener-kablo-plani-${new Date().toISOString().slice(0,10)}.png`; a.href = cv.toDataURL('image/png'); a.click();
-  };
+      g.fillStyle = '#334155'; g.font = '13px Arial'; g.fillText(l[2], cx+30, cy-1); });
+    y += Math.ceil(leg.length/2)*24;
+    if (notes.length){ y += 20; sec('NOTLAR'); y += 22; g.font = '13px Arial'; g.fillStyle = '#334155'; notes.forEach(n=>{ g.fillText(`Kapı ${n}: ${hrec(n).note}`.slice(0,82), x0, y); y += 20; }); }
+    const a = document.createElement('a'); a.download = `yener-fiber-saha-plani-${view==='photo'?'uydu':'sema'}-${new Date().toISOString().slice(0,10)}.png`; a.href = cv.toDataURL('image/png'); a.click();
+  }
+  $('pngBtn').onclick = exportPNG;
+  if ($('printBtn')) $('printBtn').onclick = () => { const old = {...vbs[view]}; vbs[view] = {...FULL[view]}; select(null); setTimeout(()=>{ window.print(); vbs[view] = old; drawSvg(); }, 80); };
 
-  // ---- başlat ----
+  // ---------- başlat ----------
   (async () => {
     render();
     try { applyData(await loadPublic()); } catch { toast('Veri yüklenemedi; varsayılan plan gösteriliyor.'); }
     render();
-    setInterval(async ()=>{ if (editing || dirty) return; try { const d = await loadPublic(); if (JSON.stringify(d?.public?.network) !== JSON.stringify(DATA?.public?.network) || JSON.stringify(d?.public?.houses) !== JSON.stringify(DATA?.public?.houses)){ applyData(d); render(); } } catch {} }, 120000);
+    if (PAGE==='edit'){
+      $('saveBtn').onclick = save;
+      $('loginForm').onsubmit = async e => { e.preventDefault(); if (await startEdit($('tokenIn').value.trim())) $('loginBox').hidden = true; };
+      const t = store.get('yf_token');
+      if (!(t && await startEdit(t))) $('loginBox').hidden = false;
+    } else {
+      setInterval(async ()=>{ try { const d = await loadPublic(); if (JSON.stringify(d?.public?.network) !== JSON.stringify(DATA?.public?.network) || JSON.stringify(d?.public?.houses) !== JSON.stringify(DATA?.public?.houses)){ applyData(d); render(); } } catch {} }, 120000);
+    }
   })();
 })();

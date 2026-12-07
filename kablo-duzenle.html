@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kablo Planı · Düzenleyici</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="kablo.css?v=3">
+</head>
+<body data-page="edit">
+<header class="kx-top">
+  <a class="kx-brand" href="admin.html"><span class="mark">YS</span><span>Kablo Planı<small>Düzenleyici · sadece yönetici</small></span></a>
+  <div class="kx-actions">
+    <span class="save-state" id="saveState"></span>
+    <button class="kbtn sm" id="undo" type="button" title="Geri al (Ctrl+Z)" disabled>↶</button>
+    <button class="kbtn sm" id="redo" type="button" title="İleri al (Ctrl+Y)" disabled>↷</button>
+    <button class="kbtn" id="pngBtn" type="button">⬇ Resim</button>
+    <a class="kbtn" href="kablo.html" target="_blank" rel="noopener">TT görünümü ↗</a>
+    <button class="kbtn primary" id="saveBtn" type="button" disabled>Kaydet</button>
+  </div>
+</header>
+
+<main class="kx-edit">
+  <nav class="rail" id="rail" aria-label="Araçlar">
+    <button class="tool on" data-mode="connect" type="button" title="Evi BUSK'a sürükleyip bırak"><span class="ic">🔗</span>Sürükle bağla</button>
+    <button class="tool" data-mode="draw" type="button" title="Tıklaya tıklaya, çatı atlamalı kablo"><span class="ic">✏️</span>Noktalı çiz</button>
+    <button class="tool" data-mode="move" type="button" title="Direk, BUSK, menhol ve kablo noktalarını taşı"><span class="ic">✋</span>Taşı</button>
+    <hr>
+    <button class="tool" data-mode="pole" type="button"><span class="ic">⚪</span>Direk koy</button>
+    <button class="tool" data-mode="busk" type="button"><span class="ic">🟩</span>Direk + BUSK</button>
+    <button class="tool" data-mode="menhol" type="button"><span class="ic">🟪</span>Menhol</button>
+    <button class="tool" data-mode="splice" type="button"><span class="ic">◦</span>Ek noktası</button>
+    <hr>
+    <button class="tool" data-mode="calib" type="button" title="Uydu fotoğrafında ev numaralarını gerçek çatılara taşı"><span class="ic">📍</span>Evleri hizala</button>
+    <hr>
+    <div class="lbl">KABLO</div>
+    <button class="ctype" data-type="omurga" type="button"><i style="background:#d64545"></i>Omurga</button>
+    <button class="ctype on" data-type="drop" type="button"><i style="background:#315bce"></i>Ev hattı</button>
+    <button class="ctype" data-type="yeralti" type="button"><i style="background:repeating-linear-gradient(90deg,#8a5a2b 0 6px,transparent 6px 10px)"></i>Yer altı</button>
+  </nav>
+
+  <section class="mapcard">
+    <div class="maphint" id="hint"></div>
+    <div class="svgbox">
+      <svg id="plan" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Site kablo planı"></svg>
+      <div class="ov tl"><div class="seg" id="viewSeg"><button type="button" data-view="plan" class="on">Şema</button><button type="button" data-view="photo">Uydu</button></div></div>
+      <div class="ov tr zoom"><button type="button" id="zin" aria-label="Yakınlaştır">+</button><button type="button" id="zout" aria-label="Uzaklaştır">−</button><button type="button" class="fit" id="zfit" aria-label="Tümünü göster">⤢</button></div>
+      <details class="ov bl legend" id="legendBox"><summary>İşaretler</summary><div class="lg" id="legend"></div></details>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div id="detail"></div>
+    <h2 class="side-h">BUSK kutuları <small id="buskSum"></small></h2>
+    <div class="stack" id="buskCards"></div>
+    <h2 class="side-h">Evler</h2>
+    <section class="card" style="padding:8px 10px">
+      <table class="houses"><thead><tr><th>KAPI</th><th>DURUM</th><th>BUSK · SOKET</th><th>ATLAMA</th><th>KABLO</th></tr></thead><tbody id="houseRows"></tbody></table>
+    </section>
+  </aside>
+</main>
+
+<div class="overlay" id="loginBox" hidden>
+  <form class="card" id="loginForm">
+    <h2>Düzenleyiciye giriş</h2>
+    <p class="sub">Yönetici sayfasında kullandığın GitHub anahtarını gir. Bu cihazda hatırlanır.</p>
+    <div class="field"><span>GitHub anahtarı</span><input id="tokenIn" type="password" autocomplete="off" placeholder="ghp_…" required></div>
+    <div class="btnrow"><button class="kbtn primary" type="submit">Giriş</button><a class="kbtn" href="kablo.html">Sadece görüntüle</a></div>
+  </form>
+</div>
+<div id="toast" hidden></div>
+<script src="kablo.js?v=3"></script>
+</body>
+</html>
