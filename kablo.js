@@ -3,7 +3,7 @@
    kablo-duzenle.html (data-page="edit"): yöneticinin düzenlediği sayfa (GitHub anahtarıyla kaydeder).
    Veri: data.json → public.network = {v, scale, nodes:[{id,type,x,y,label,ports?}], cables:[{id,type,pts:[{x,y,ref?}],note}], houses:{n:{tt,note}}, calib:{n:[x,y]}, updated}
    Bütün konumlar şema (plan) koordinatındadır; uydu görünümü bunları ev eşleşmelerinden kurulan bir dönüşümle fotoğrafa yansıtır.
-   Ev durumu iki türlüdür: kablo evine kadar gidiyor (satışa açık, yeşil) / gitmiyor (satışa kapalı, siyah).
+   Ev durumu iki türlüdür: kablo evine kadar gidiyor (satışa hazır, yeşil) / gitmiyor (satışa hazır değil, siyah).
    Kayıt sadece public.network'ü değiştirir; ev, ödeme ve abonelik kayıtlarına dokunmaz. */
 (() => {
   const PAGE = document.body.dataset.page === 'edit' ? 'edit' : 'view';
@@ -62,8 +62,8 @@
   }
 
   // ---------- renkler ----------
-  const TT = {acik:{l:'BUSK\'a bağlı · satışa açık', s:'BUSK\'a bağlı', c:'#2f9e62', ink:'#fff'},
-              kapali:{l:'Bağlantı yok · satışa kapalı', s:'Bağlantı yok', c:'#1d2230', ink:'#fff'}};
+  const TT = {acik:{l:'BUSK\'a bağlı · satışa hazır', s:'BUSK\'a bağlı', c:'#2f9e62', ink:'#fff'},
+              kapali:{l:'Bağlantı yok · satışa hazır değil', s:'Bağlantı yok', c:'#1d2230', ink:'#fff'}};
   const LEGACY = {aldi:'acik', cekildi:'acik', bekliyor:'acik', almadi:'kapali'};
   const CABLE = {omurga:{l:'Omurga (ADSS)', c:'#d64545', w:5}, drop:{l:'Ev bağlantısı', c:'#315bce', w:3}, yeralti:{l:'Yer altı / boru', c:'#8a5a2b', w:3.5, dash:'9 6'}};
   const NODE_NAME = {busk:'Direk + BUSK', pole:'Direk', splice:'Ek noktası', menhol:'Menhol', entry:'Giriş'};
@@ -725,7 +725,7 @@
         g.fillStyle = f ? '#0f172a' : '#98a2b3'; g.font = '12.5px Arial'; g.fillText((u.house ? 'Kapı '+u.house+(u.note?' · '+u.note:'') : (u.note||'boş')).slice(0,20), cx+24, cy); }
       y += 46; });
     y += 24; sec('İŞARETLER'); y += 22;
-    const leg = [['#2f9e62','box','BUSK\'a bağlı (satışa açık)'],['#1d2230','box','Bağlantı yok (satışa kapalı)'],['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#f08c00','dot','Çatıdan atlama'],['#0f766e','box','Direk + BUSK'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','dot','Menhol'],[NET_C,'dot','İnternet açık (TT)']];
+    const leg = [['#2f9e62','box','BUSK\'a bağlı (satışa hazır)'],['#1d2230','box','Bağlantı yok (satışa hazır değil)'],['#d64545','line','Omurga kablo'],['#315bce','line','Ev bağlantısı'],['#8a5a2b','line','Yer altı / boru'],['#f08c00','dot','Çatıdan atlama'],['#0f766e','box','Direk + BUSK'],['#6b7280','dot','Galvaniz direk'],['#7c3aed','dot','Menhol'],[NET_C,'dot','İnternet açık (TT)']];
     leg.forEach((l,i)=>{ const cx = x0 + (i%2)*310, cy = y + Math.floor(i/2)*24; g.fillStyle = l[0];
       if (l[1]==='line') g.fillRect(cx, cy-8, 22, 5); else if (l[1]==='dot'){ g.beginPath(); g.arc(cx+8, cy-6, 7, 0, 7); g.fill(); } else g.fillRect(cx, cy-13, 18, 14);
       g.fillStyle = '#334155'; g.font = '13px Arial'; g.fillText(l[2], cx+30, cy-1); });
